@@ -29,6 +29,40 @@ class TrackerTest {
     private val date = java.time.LocalDate.of(2026, 12, 30)
     private val arrival = date.startMillis() + 1000
 
+    @Test fun reportNavigationAndCategoryDetails() {
+        val ledger = db.ledger()
+        val now = today()
+        val start = now.withDayOfYear(1)
+        runBlocking {
+            ledger.configure(100000, 50000, start)
+            val entry = Entry(accountId = Wallet.CASH, type = Kind.EXPENSE, amountPaise = 1250,
+                categoryId = "EXPENSE_Food", timestamp = now.startMillis(), note = "Test lunch")
+            ledger.record(entry)
+            ledger.record(entry.copy(amountPaise = 3750, categoryId = "EXPENSE_Bills", note = "Test bill"))
+            ledger.transfer(Wallet.BANK, Wallet.CASH, 1000, now.startMillis())
+            if (start.month != now.month) ledger.record(entry.copy(timestamp = start.startMillis(), note = "January"))
+        }
+        ui.setContent { MaterialTheme { Tracker(ledger) {} } }
+        waitFor("Reports")
+        ui.onNodeWithText("Reports").performClick()
+        ui.onNodeWithText("−₹50.00").assertExists()
+        ui.onNodeWithText("Yearly").performClick()
+        ui.onNodeWithText(if (start.month != now.month) "−₹62.50" else "−₹50.00").assertExists()
+        val title = now.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH))
+        ui.onNodeWithContentDescription("$title, received", substring = true).performClick()
+        ui.onNodeWithText(title).assertExists()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Food"))
+        ui.onNodeWithText("25%").assertExists()
+        ui.onNodeWithText("Food").performClick()
+        waitFor("Test lunch")
+        ui.onNodeWithText("Test bill").assertDoesNotExist()
+        ui.onNodeWithText("January").assertDoesNotExist()
+        ui.onNodeWithText("Test lunch").performClick()
+        ui.onNodeWithText("Edit transaction").assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        waitFor("Test lunch")
+    }
+
     @Test fun simulatedInboxAndLiveOverlap() = runBlocking {
         val ledger = db.ledger()
         ledger.configure(10000, 5000, date)

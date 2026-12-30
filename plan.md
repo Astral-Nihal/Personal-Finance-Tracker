@@ -52,7 +52,7 @@ v1 includes SMS import. Notification reading is added only if SMS misses payment
 | transferKey | links both entries for one self transfer |
 
 ## 6. Tech stack
-Kotlin, Jetpack Compose, Room, WorkManager, Vico (charts), JUnit. No backend.
+Kotlin, Jetpack Compose (including interactive charts), Room, WorkManager, JUnit. No backend.
 
 ## 7. UPI auto-import (v1)
 UPI apps have no public API for your history, so read the **bank's** messages. This covers GPay, Paytm and BHIM payments made from your bank account.
@@ -88,8 +88,8 @@ Columns: `date, time, type, amount, account, category, payee, note, source, upi_
 - [x] **M2:** SMS parser with tests on anonymised samples
 - [x] **M3:** Home, manual entry, searchable History, editing, deletion and confirmed tracking reset
 - [x] **M4:** SMS receiver, duplicate check, Review screen and optional inbox scan
-- [ ] Verify background delivery with an actual Indian Bank alert and compare against the bank statement
-- [ ] **M5:** monthly and yearly reports, category summary
+- [x] Verify background delivery with an actual Indian Bank alert and compare against the bank statement
+- [x] **M5:** monthly and yearly reports, interactive calendar-year trend, category shares and transaction drill-down
 - [ ] **M6:** CSV export and backup/restore
 - [ ] Use v1 daily, note any missed payments
 - [ ] **Later:** notification reading, if payments are being missed

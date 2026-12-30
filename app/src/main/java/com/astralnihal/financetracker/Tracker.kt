@@ -69,11 +69,12 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     }
     Scaffold(containerColor = Color(0xFFF4F7F5), bottomBar = {
         NavigationBar(containerColor = Color.White) {
-            val icons = listOf(Icons.Default.Home, Icons.Default.List, Icons.Default.Email, Icons.Default.Settings)
-            listOf("Home", "History", "Review", "Accounts").forEachIndexed { index, label ->
+            val icons = listOf(Icons.Default.Home, Icons.Default.List, Icons.Default.DateRange,
+                Icons.Default.Email, Icons.Default.Settings)
+            listOf("Home", "History", "Reports", "Review", "Accounts").forEachIndexed { index, label ->
                 NavigationBarItem(tab == index, { tab = index }, icon = {
                     BadgedBox(badge = {
-                        if (index == 2 && pending.isNotEmpty()) Badge { Text(pending.size.toString()) }
+                        if (label == "Review" && pending.isNotEmpty()) Badge { Text(pending.size.toString()) }
                     }) { Icon(icons[index], null) }
                 },
                     label = { Text(label) })
@@ -82,8 +83,9 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     }) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             states.SaveableStateProvider(tab) {
-                if (tab == 3) Accounts(ledger, smsTest)
-                else if (tab == 2) ReviewScreen(ledger, accounts.first { it.account.id == Wallet.BANK }.account,
+                if (tab == 4) Accounts(ledger, smsTest)
+                else if (tab == 2) Reports(history, names, day, accounts.first().account.openingAt) { editing = it }
+                else if (tab == 3) ReviewScreen(ledger, accounts.first { it.account.id == Wallet.BANK }.account,
                     pending, history, names.values.toList())
                 else Feed(tab == 0, accounts, history, names, day, { tab = 1 }) { editing = it }
             }
@@ -210,7 +212,7 @@ private fun Summary(accounts: List<Balance>, history: List<Entry>, day: LocalDat
 }
 
 @Composable
-private fun TransactionRow(e: Entry, category: String, edit: () -> Unit) {
+internal fun TransactionRow(e: Entry, category: String, edit: () -> Unit) {
     val transfer = e.transferKey != null
     val expense = e.type == Kind.EXPENSE
     val color = if (transfer) muted else if (expense) coral else green
