@@ -85,7 +85,7 @@ Columns: `date, time, type, amount, account, category, payee, note, source, upi_
 - [x] **M0:** verify incoming SMS reception on the CMF Phone 1
 - [x] **M1:** project setup, database, accounts and opening balances
 - [x] **M2:** SMS parser with tests on anonymised samples
-- [ ] **M3:** add, edit, delete; Home and History
+- [x] **M3:** Home, manual entry, searchable History, editing, deletion and confirmed tracking reset
 - [ ] **M4:** SMS receiver, duplicate check, Review screen
 - [ ] **M5:** monthly and yearly reports, category summary
 - [ ] **M6:** CSV export and backup/restore

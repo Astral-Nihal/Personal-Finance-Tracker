@@ -24,14 +24,16 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-private val green = Color(0xFF064F42)
+val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+val green = Color(0xFF064F42)
 
-private fun money(value: Long): String {
-    val (whole, fraction) = rupees(value).removePrefix("-").split('.')
+fun money(value: Long) = money(value.toBigInteger())
+
+fun money(value: java.math.BigInteger): String {
+    val (whole, fraction) = value.abs().toBigDecimal(2).toPlainString().split('.')
     val prefix = whole.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
     val grouped = if (prefix.isEmpty()) whole else "$prefix,${whole.takeLast(3)}"
-    return (if (value < 0) "−₹" else "₹") + "$grouped.$fraction"
+    return (if (value.signum() < 0) "−₹" else "₹") + "$grouped.$fraction"
 }
 
 @Composable
@@ -83,7 +85,7 @@ fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
     }
     Scaffold(containerColor = Color(0xFFF5F8F5), snackbarHost = { SnackbarHost(messages) }) { inset ->
         Column(
-            Modifier.padding(inset).consumeWindowInsets(inset).imePadding().verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset).imePadding().verticalScroll(key(page) { rememberScrollState() })
                 .padding(horizontal = 22.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -93,6 +95,9 @@ fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
                 if (page != "accounts") TextButton({ navigate("accounts") }, enabled = !saving) { Text("Cancel") }
             }
             when {
+                page == "restart" -> OpeningForm(emptyList(), saving, restart = true) { bank, cash, date ->
+                    submit { ledger.restart(bank, cash, date); null }
+                }
                 accounts.isEmpty() || page == "edit" -> OpeningForm(accounts, saving) { bank, cash, date ->
                     submit { ledger.configure(bank, cash, date); null }
                 }
@@ -124,6 +129,11 @@ fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (page == "accounts") TextButton({ navigate("sms") }) { Text("Test SMS reception") }
+            if (page == "accounts" && accounts.isNotEmpty()) {
+                TextButton({ navigate("restart") }) {
+                    Text("Reset tracking", color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }
@@ -133,15 +143,15 @@ private fun openingDate(rows: List<Balance>) = rows.firstOrNull()?.let {
 } ?: today()
 
 @Composable
-private fun Heading(text: String) {
+fun Heading(text: String) {
     Text(text, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = green)
 }
 
 @Composable
-private fun Amount(label: String, value: String, change: (String) -> Unit) {
+fun Amount(label: String, value: String, modifier: Modifier = Modifier, change: (String) -> Unit) {
     val invalid = value.isNotEmpty() && paise(value) == null
     OutlinedTextField(
-        value, change, Modifier.fillMaxWidth(), label = { Text(label) }, prefix = { Text("₹ ") },
+        value, change, modifier.fillMaxWidth(), label = { Text(label) }, prefix = { Text("₹ ") },
         singleLine = true, isError = invalid, shape = RoundedCornerShape(14.dp),
         supportingText = if (invalid) ({ Text("Use a positive amount or zero, with up to two decimals.") }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -150,13 +160,16 @@ private fun Amount(label: String, value: String, change: (String) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OpeningForm(rows: List<Balance>, saving: Boolean, save: (Long, Long, LocalDate) -> Unit) {
+private fun OpeningForm(rows: List<Balance>, saving: Boolean, restart: Boolean = false, save: (Long, Long, LocalDate) -> Unit) {
     fun initial(id: Wallet) = rows.find { it.account.id == id }?.let { rupees(it.account.openingBalancePaise) }.orEmpty()
     var bank by rememberSaveable { mutableStateOf(initial(Wallet.BANK)) }
     var cash by rememberSaveable { mutableStateOf(initial(Wallet.CASH)) }
     var date by rememberSaveable { mutableStateOf(openingDate(rows)) }
     var choosing by rememberSaveable { mutableStateOf(false) }
-    Heading("Opening balances")
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    Heading(if (restart) "Reset tracking" else "Opening balances")
+    if (restart) Text("This permanently deletes all transactions and transfers. Your categories stay saved.",
+        color = MaterialTheme.colorScheme.error)
     Text("Enter what you had at the start of the selected day, before any transactions. Both accounts use the same date.")
     OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text("Start date   ·   ${date.format(dateFormat)}") }
     if (choosing) {
@@ -172,8 +185,20 @@ private fun OpeningForm(rows: List<Balance>, saving: Boolean, save: (Long, Long,
     Amount("Cash in hand", cash) { cash = it }
     val b = paise(bank)
     val c = paise(cash)
-    Button({ save(requireNotNull(b), requireNotNull(c), date) }, Modifier.fillMaxWidth(),
-        enabled = !saving && b != null && c != null) { Text("Save opening balances") }
+    Button({
+        if (restart) confirm = true else save(requireNotNull(b), requireNotNull(c), date)
+    }, Modifier.fillMaxWidth(), enabled = !saving && b != null && c != null) {
+        Text(if (restart) "Review reset" else "Save opening balances")
+    }
+    if (confirm && b != null && c != null) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Delete all transactions?") },
+        text = { Text("Start on ${date.format(dateFormat)} with ${money(b)} in Indian Bank and ${money(c)} in cash. This cannot be undone.") },
+        confirmButton = { TextButton({ confirm = false; save(b, c, date) }) {
+            Text("Delete and reset", color = MaterialTheme.colorScheme.error)
+        } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } }
+    )
 }
 
 @Composable

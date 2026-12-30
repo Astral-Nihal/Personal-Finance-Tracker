@@ -101,6 +101,20 @@ abstract class Ledger {
     @Query("SELECT * FROM Category ORDER BY type, name")
     abstract fun categories(): Flow<List<Category>>
 
+    // Show a transfer only once, from the source account.
+    @Query("""SELECT * FROM Entry WHERE needsReview=0 AND (transferKey IS NULL OR type='EXPENSE')
+        ORDER BY timestamp DESC, id DESC""")
+    abstract fun history(): Flow<List<Entry>>
+
+    @Query("DELETE FROM Entry")
+    protected abstract suspend fun clearEntries()
+
+    @Transaction
+    open suspend fun restart(bank: Long, cash: Long, date: LocalDate) {
+        clearEntries()
+        configure(bank, cash, date)
+    }
+
     @Query("""SELECT e.* FROM Entry e JOIN Category c ON e.categoryId=c.id
         JOIN Account a ON a.id=e.accountId WHERE c.excludeFromTotals=0 AND e.needsReview=0
         AND e.timestamp>=a.openingAt AND e.timestamp>=:start AND e.timestamp<:end""")
@@ -129,15 +143,48 @@ abstract class Ledger {
         verifyBalances()
     }
 
-    @Transaction
-    open suspend fun record(entry: Entry) {
+    private suspend fun validate(entry: Entry) {
         require(entry.transferKey == null)
         require(entry.timestamp >= requireNotNull(account(entry.accountId)).openingAt)
         entry.categoryId?.let {
             val c = requireNotNull(category(it))
             require(c.type == entry.type && !c.excludeFromTotals)
         }
+    }
+
+    @Transaction
+    open suspend fun record(entry: Entry) {
+        validate(entry)
         insert(listOf(entry))
+        verifyBalances()
+    }
+
+    @Query("SELECT * FROM Entry WHERE id=:id")
+    protected abstract suspend fun find(id: Long): Entry?
+    @Update protected abstract suspend fun update(entry: Entry)
+    @Delete protected abstract suspend fun delete(entry: Entry)
+
+    @Transaction
+    open suspend fun edit(entry: Entry) {
+        val original = requireNotNull(find(entry.id))
+        require(original.source == Source.MANUAL && entry.source == original.source)
+        require(original.transferKey == entry.transferKey && !entry.needsReview)
+        val key = original.transferKey
+        if (key == null) {
+            validate(entry)
+            update(entry)
+        } else {
+            require(original.type == Kind.EXPENSE && entry.type == Kind.EXPENSE)
+            require(removePair(key) == 2)
+            insertTransfer(entry.accountId, entry.accountId.other(), entry.amountPaise, entry.timestamp, key)
+        }
+        verifyBalances()
+    }
+
+    @Transaction
+    open suspend fun remove(id: Long) {
+        val entry = requireNotNull(find(id))
+        if (entry.transferKey == null) delete(entry) else require(removePair(entry.transferKey) == 2)
         verifyBalances()
     }
 
@@ -145,14 +192,18 @@ abstract class Ledger {
     open suspend fun transfer(from: Wallet, to: Wallet, amount: Long, time: Long): String {
         require(from != to)
         val key = UUID.randomUUID().toString()
+        insertTransfer(from, to, amount, time, key)
+        verifyBalances()
+        return key
+    }
+
+    private suspend fun insertTransfer(from: Wallet, to: Wallet, amount: Long, time: Long, key: String) {
         fun leg(wallet: Wallet, kind: Kind) = Entry(
             accountId = wallet, type = kind, amountPaise = amount, timestamp = time,
             categoryId = transferId(kind), transferKey = key
         )
         for (id in listOf(from, to)) require(time >= requireNotNull(account(id)).openingAt)
         insert(listOf(leg(from, Kind.EXPENSE), leg(to, Kind.INCOME)))
-        verifyBalances()
-        return key
     }
 
     @Query("DELETE FROM Entry WHERE transferKey=:key")

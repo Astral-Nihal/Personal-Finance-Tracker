@@ -37,10 +37,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF006B54))) {
+            MaterialTheme(colorScheme = lightColorScheme(
+                primary = green, secondaryContainer = Color(0xFFCBECDD),
+                onSecondaryContainer = green, surface = Color.White,
+                surfaceContainer = Color.White, outline = Color(0xFF71857C)
+            )) {
                 Surface(Modifier.fillMaxSize()) {
                     val ledger = remember { FinanceDb.open(applicationContext).ledger() }
-                    Accounts(ledger) { SmsTest(this) }
+                    Tracker(ledger) { SmsTest(this) }
                 }
             }
         }

@@ -9,6 +9,39 @@ import org.junit.Test
 import java.util.UUID
 
 class LedgerTest {
+    @Test fun editDeleteAndRestart() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, FinanceDb::class.java).build()
+        try {
+            val ledger = db.ledger()
+            val start = today().minusDays(1)
+            ledger.configure(10000, 5000, start)
+            ledger.record(Entry(accountId = Wallet.CASH, type = Kind.EXPENSE, amountPaise = 50,
+                categoryId = "EXPENSE_Food", timestamp = start.startMillis()))
+            val original = ledger.history().first().single()
+            assertTrue(runCatching { ledger.edit(original.copy(type = Kind.INCOME)) }.isFailure)
+            ledger.edit(original.copy(type = Kind.INCOME, accountId = Wallet.BANK, categoryId = "INCOME_Gift"))
+            assertEquals(listOf(10050L, 5000L), ledger.balances().first().map { it.current })
+            ledger.remove(original.id)
+            ledger.transfer(Wallet.BANK, Wallet.CASH, 100, start.startMillis())
+            val move = ledger.history().first().single()
+            ledger.edit(move.copy(accountId = Wallet.CASH, amountPaise = 70))
+            assertEquals(listOf(10070L, 4930L), ledger.balances().first().map { it.current })
+            ledger.remove(ledger.history().first().single().id)
+            assertEquals(listOf(10000L, 5000L), ledger.balances().first().map { it.current })
+            ledger.transfer(Wallet.CASH, Wallet.BANK, 500, start.startMillis())
+            assertTrue(runCatching { ledger.restart(0, 0, today().plusDays(1)) }.isFailure)
+            assertEquals(1, ledger.history().first().size)
+            val categories = ledger.categories().first()
+            ledger.restart(111, 222, today())
+            assertTrue(ledger.history().first().isEmpty())
+            assertEquals(categories, ledger.categories().first())
+            assertEquals(listOf(111L, 222L), ledger.balances().first().map { it.current })
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun accountsAndTransfers() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "ledger-test-${UUID.randomUUID()}.db"
