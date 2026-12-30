@@ -58,7 +58,7 @@ Kotlin, Jetpack Compose, Room, WorkManager, Vico (charts), JUnit. No backend.
 UPI apps have no public API for your history, so read the **bank's** messages. This covers GPay, Paytm and BHIM payments made from your bank account.
 
 1. Request `RECEIVE_SMS`, and `READ_SMS` for past messages.
-2. Accept only your bank's sender IDs.
+2. Match Indian Bank sender IDs in the form `XX-INDBNK-X` (variable letters) and verify the account's last four digits.
 3. Parse amount, debit or credit, payee, date and UPI reference with one regex per bank format.
 4. Skip any reference already saved.
 5. Send unclear results to Review. Ignore OTPs, offers and failed payments.
@@ -67,7 +67,8 @@ UPI apps have no public API for your history, so read the **bank's** messages. T
 - Sent: `Sent Rs.X from A/c *NNNN on dd-MM-yy to PAYEE.RRN n.Avl Bal Rs.Y`
 - Received: `Your A/c *NNNN is credited with Rs.X on dd-MM-yy by PAYEE. RRN n. Available balance is Rs. Y`
 - Compare the SMS balance with the app's bank balance and flag any mismatch: it usually means a missed transaction.
-- The SMS has no time of day, so use the time it arrived.
+- Require a 12-digit RRN and preserve leading zeros. Flag missing or malformed references for review.
+- Combine the bank's date and the SMS arrival time in Asia/Kolkata. Ignore payments before the selected opening date even if the SMS arrives later.
 
 **Gaps to check**
 - Some banks skip SMS for small UPI amounts. Test with a small payment. A `NotificationListenerService` can fill the gap.
@@ -83,7 +84,7 @@ Columns: `date, time, type, amount, account, category, payee, note, source, upi_
 ## 9. Build order
 - [x] **M0:** verify incoming SMS reception on the CMF Phone 1
 - [x] **M1:** project setup, database, accounts and opening balances
-- [ ] **M2:** SMS parser with tests on anonymised samples
+- [x] **M2:** SMS parser with tests on anonymised samples
 - [ ] **M3:** add, edit, delete; Home and History
 - [ ] **M4:** SMS receiver, duplicate check, Review screen
 - [ ] **M5:** monthly and yearly reports, category summary
