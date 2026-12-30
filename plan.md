@@ -18,7 +18,7 @@ v1 includes SMS import. Notification reading is added only if SMS misses payment
 
 ## 3. Money rules
 - Every entry is either **Expense** or **Income**.
-- For a rare ATM withdrawal or cash deposit, add two entries (expense from one account, income to the other) under the **Self transfer** category. Reports leave this category out of totals.
+- Record a withdrawal or deposit once. The app saves two linked **Self transfer** entries together and excludes both from report totals.
 - Each account starts with an opening balance. Current balance = opening + income - expenses.
 - Store amounts as whole paise (`Long`), never floating point.
 
@@ -31,7 +31,7 @@ v1 includes SMS import. Notification reading is added only if SMS misses payment
 6. **Settings:** accounts, opening balances, categories, export, backup.
 
 ## 5. Data model
-**Account:** id, name, kind (bank / cash), openingBalancePaise
+**Account:** id (BANK / CASH, with fixed labels Indian Bank and Cash), openingBalancePaise, openingAt (start of the shared opening day in Asia/Kolkata)
 
 **Category:** id, name, type (expense / income), excludeFromTotals
 
@@ -49,6 +49,7 @@ v1 includes SMS import. Notification reading is added only if SMS misses payment
 | source | manual / sms / notification |
 | upiRef | used to block duplicates |
 | needsReview | true for uncertain imports |
+| transferKey | links both entries for one self transfer |
 
 ## 6. Tech stack
 Kotlin, Jetpack Compose, Room, WorkManager, Vico (charts), JUnit. No backend.
@@ -80,7 +81,8 @@ Columns: `date, time, type, amount, account, category, payee, note, source, upi_
 - Quote fields properly, and prefix text starting with `= + - @` with `'` so spreadsheets don't run it as a formula.
 
 ## 9. Build order
-- [ ] **M1:** project setup, database, accounts and opening balances
+- [x] **M0:** verify incoming SMS reception on the CMF Phone 1
+- [x] **M1:** project setup, database, accounts and opening balances
 - [ ] **M2:** SMS parser with tests on anonymised samples
 - [ ] **M3:** add, edit, delete; Home and History
 - [ ] **M4:** SMS receiver, duplicate check, Review screen

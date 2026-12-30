@@ -38,7 +38,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF006B54))) {
-                Surface(Modifier.fillMaxSize()) { SmsTest(this) }
+                Surface(Modifier.fillMaxSize()) {
+                    val ledger = remember { FinanceDb.open(applicationContext).ledger() }
+                    Accounts(ledger) { SmsTest(this) }
+                }
             }
         }
     }
