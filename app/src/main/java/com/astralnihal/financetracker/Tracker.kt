@@ -37,6 +37,7 @@ private val mint = Color(0xFFD9F4E7)
 fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     val balances by remember(ledger) { ledger.balances() }.collectAsStateWithLifecycle(null)
     val entries by remember(ledger) { ledger.history() }.collectAsStateWithLifecycle(null)
+    val pending by remember(ledger) { ledger.drafts() }.collectAsStateWithLifecycle(emptyList())
     val categories by remember(ledger) { ledger.categories() }.collectAsStateWithLifecycle(null)
     val accounts = balances ?: return
     val history = entries ?: return
@@ -68,16 +69,22 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     }
     Scaffold(containerColor = Color(0xFFF4F7F5), bottomBar = {
         NavigationBar(containerColor = Color.White) {
-            val icons = listOf(Icons.Default.Home, Icons.Default.List, Icons.Default.Settings)
-            listOf("Home", "History", "Accounts").forEachIndexed { index, label ->
-                NavigationBarItem(tab == index, { tab = index }, icon = { Icon(icons[index], null) },
+            val icons = listOf(Icons.Default.Home, Icons.Default.List, Icons.Default.Email, Icons.Default.Settings)
+            listOf("Home", "History", "Review", "Accounts").forEachIndexed { index, label ->
+                NavigationBarItem(tab == index, { tab = index }, icon = {
+                    BadgedBox(badge = {
+                        if (index == 2 && pending.isNotEmpty()) Badge { Text(pending.size.toString()) }
+                    }) { Icon(icons[index], null) }
+                },
                     label = { Text(label) })
             }
         }
     }) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             states.SaveableStateProvider(tab) {
-                if (tab == 2) Accounts(ledger, smsTest)
+                if (tab == 3) Accounts(ledger, smsTest)
+                else if (tab == 2) ReviewScreen(ledger, accounts.first { it.account.id == Wallet.BANK }.account,
+                    pending, history, names.values.toList())
                 else Feed(tab == 0, accounts, history, names, day, { tab = 1 }) { editing = it }
             }
         }

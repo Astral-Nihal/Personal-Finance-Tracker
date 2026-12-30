@@ -33,7 +33,7 @@ class IndianBankSmsTest {
     @Test fun malformedOrMissingReferencesNeedReview() {
         for (replacement in listOf("", "RRN 12345678901", "RRN 1234567890123", "RRN 12345678901X",
             "RRN 123456789012. RRN 999999999999")) {
-            assertEquals(Review(Reason.REFERENCE), parse(credit.replace("RRN 123456789012", replacement)))
+            assertEquals(Reason.REFERENCE, (parse(credit.replace("RRN 123456789012", replacement)) as Review).reason)
         }
     }
 
@@ -55,15 +55,15 @@ class IndianBankSmsTest {
 
     @Test fun invalidMoneyNeedsReview() {
         for (amount in listOf("0", "1,2", "-1", "1.001", "9".repeat(24))) {
-            assertEquals(Review(Reason.AMOUNT), parse(debit.replace("200.00", amount)))
+            assertEquals(Reason.AMOUNT, (parse(debit.replace("200.00", amount)) as Review).reason)
         }
-        assertEquals(Review(Reason.BALANCE), parse(credit.replace("1017.96", "1.234")))
-        assertEquals(Review(Reason.BALANCE), parse(debit.substringBefore("Avl Bal")))
+        assertEquals(Reason.BALANCE, (parse(credit.replace("1017.96", "1.234")) as Review).reason)
+        assertEquals(Reason.BALANCE, (parse(debit.substringBefore("Avl Bal")) as Review).reason)
     }
 
     @Test fun invalidAndFutureDatesNeedReview() {
         for (date in listOf("31-02-26", "31-12-26", "30-13-26", "30/12/26")) {
-            assertEquals(Review(Reason.DATE), parse(credit.replace("30-12-26", date)))
+            assertEquals(Reason.DATE, (parse(credit.replace("30-12-26", date)) as Review).reason)
         }
     }
 

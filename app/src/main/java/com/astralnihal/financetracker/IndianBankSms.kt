@@ -9,7 +9,8 @@ import java.util.Locale
 
 sealed interface SmsResult {
     object Ignore : SmsResult
-    data class Review(val reason: Reason) : SmsResult
+    data class Review(val reason: Reason, val type: Kind, val timestamp: Long,
+                      val amount: Long?, val payee: String?, val ref: String?) : SmsResult
     enum class Reason { FORMAT, AMOUNT, DATE, REFERENCE, BALANCE }
 
     data class Payment(
@@ -38,6 +39,13 @@ class IndianBankSms(private val lastFour: String, private val openingAt: Long) {
             else -> return SmsResult.Ignore
         }
         val pattern = if (type == Kind.EXPENSE) debit else credit
+        if (accountSuffix.find(text)?.groupValues?.get(1) != lastFour) return SmsResult.Ignore
+        var time = receivedAt
+        var amount: Long? = null
+        var payee: String? = null
+        val referenceNumber = standaloneRef.findAll(text).singleOrNull()?.groupValues?.get(1)
+        fun review(reason: SmsResult.Reason) =
+            SmsResult.Review(reason, type, time, amount, payee, referenceNumber)
         val fields = pattern.matchEntire(text)?.groups ?: return review(SmsResult.Reason.FORMAT)
         if (fields["account"]!!.value != lastFour) return SmsResult.Ignore
 
@@ -49,15 +57,15 @@ class IndianBankSms(private val lastFour: String, private val openingAt: Long) {
         }
         if (date > arrival.toLocalDate()) return review(SmsResult.Reason.DATE)
         // A delayed SMS can arrive after midnight, including across the opening date.
-        val time = date.atTime(arrival.toLocalTime()).atZone(india).toInstant().toEpochMilli()
+        time = date.atTime(arrival.toLocalTime()).atZone(india).toInstant().toEpochMilli()
         if (time < openingAt) return SmsResult.Ignore
 
-        val amount = money(fields["amount"]!!.value)?.takeIf { it > 0 }
+        amount = money(fields["amount"]!!.value)?.takeIf { it > 0 }
             ?: return review(SmsResult.Reason.AMOUNT)
         val tail = fields["tail"]!!.value
         val parts = reference.split(tail)
         if (parts.size != 2) return review(SmsResult.Reason.REFERENCE)
-        val payee = parts.first().trim().removeSuffix(".").trim()
+        payee = parts.first().trim().removeSuffix(".").trim()
         if (payee.isEmpty()) return review(SmsResult.Reason.FORMAT)
         val ref = rrn.find(parts.last()) ?: return review(SmsResult.Reason.REFERENCE)
         val rest = parts.last().substring(ref.range.last + 1)
@@ -66,12 +74,13 @@ class IndianBankSms(private val lastFour: String, private val openingAt: Long) {
         return SmsResult.Payment(type, amount, payee, time, ref.groupValues[1], balance)
     }
 
-    private fun review(reason: SmsResult.Reason) = SmsResult.Review(reason)
-
     private fun money(value: String): Long? =
         if (number.matches(value)) paise(value.replace(",", "")) else null
 
-    private companion object {
+    companion object {
+        private val accountSuffix = Regex("""A/c \*([0-9]{4})\b""", RegexOption.IGNORE_CASE)
+        private val standaloneRef = Regex("""\bRRN +([0-9]{12})\b""", RegexOption.IGNORE_CASE)
+        fun accepts(sender: String) = senderId.matches(sender.trim())
         val bankDate = DateTimeFormatter.ofPattern("dd-MM-uu", Locale.ROOT)
             .withResolverStyle(ResolverStyle.STRICT)
         val spaces = Regex("""\s+""")

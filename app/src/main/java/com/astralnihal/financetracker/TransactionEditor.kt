@@ -20,16 +20,19 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Category>, opening: Long, close: () -> Unit) {
+fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Category>, opening: Long,
+                      draft: SmsDraft? = null, close: () -> Unit) {
     val transfer = original?.transferKey != null
     val focus = remember { FocusRequester() }
-    var amount by rememberSaveable { mutableStateOf(original?.let { rupees(it.amountPaise) }.orEmpty()) }
-    var kind by rememberSaveable { mutableStateOf(original?.type ?: Kind.EXPENSE) }
-    var account by rememberSaveable { mutableStateOf(original?.accountId ?: Wallet.CASH) }
+    val sms = draft != null || original?.source == Source.SMS
+    var amount by rememberSaveable { mutableStateOf((original?.amountPaise ?: draft?.amount)?.let(::rupees).orEmpty()) }
+    var kind by rememberSaveable { mutableStateOf(original?.type ?: draft?.type ?: Kind.EXPENSE) }
+    var account by rememberSaveable { mutableStateOf(original?.accountId ?: if (sms) Wallet.BANK else Wallet.CASH) }
     var category by rememberSaveable { mutableStateOf(original?.categoryId) }
-    var payee by rememberSaveable { mutableStateOf(original?.payee.orEmpty()) }
+    var payee by rememberSaveable { mutableStateOf((original?.payee ?: draft?.payee).orEmpty()) }
     var note by rememberSaveable { mutableStateOf(original?.note.orEmpty()) }
-    var date by rememberSaveable { mutableStateOf(original?.day() ?: today()) }
+    val initialTime = (original?.timestamp ?: draft?.timestamp)?.let { Instant.ofEpochMilli(it).atZone(india) }
+    var date by rememberSaveable { mutableStateOf(initialTime?.toLocalDate() ?: today()) }
     var picking by rememberSaveable { mutableStateOf(false) }
     var confirm by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -60,12 +63,14 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(if (transfer) "Edit transfer" else if (original == null) "Add transaction" else "Edit transaction",
+                Text(if (draft != null) "Review payment" else if (transfer) "Edit transfer" else if (original == null) "Add transaction" else "Edit transaction",
                     style = MaterialTheme.typography.titleLarge, color = green)
                 TextButton(close, enabled = !busy) { Text("Cancel") }
             }
             Amount("Amount", amount, Modifier.focusRequester(focus)) { amount = it }
-            if (original == null) LaunchedEffect(Unit) { focus.requestFocus() }
+            if (original == null && draft == null) LaunchedEffect(Unit) { focus.requestFocus() }
+            if (sms) Text("Indian Bank SMS · RRN ${draft?.ref ?: original?.upiRef ?: "unavailable"}")
+            draft?.reason?.let { Text(it.explanation(), color = MaterialTheme.colorScheme.error) }
             if (!transfer) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(Kind.EXPENSE, Kind.INCOME).forEach { type ->
@@ -74,8 +79,8 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
                     }
                 }
             }
-            Text(if (transfer) "Transfer from" else "Account", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!sms) Text(if (transfer) "Transfer from" else "Account", style = MaterialTheme.typography.labelLarge)
+            if (!sms) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Wallet.entries.forEach { wallet ->
                     FilterChip(account == wallet, { account = wallet }, { Text(wallet.label) })
                 }
@@ -94,15 +99,22 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
             }
             if (error) Text("Could not save this change. Check the amount and date.", color = MaterialTheme.colorScheme.error)
             Button({
-                val time = original?.let { Instant.ofEpochMilli(it.timestamp).atZone(india).toLocalTime() } ?: LocalTime.now(india)
+                val time = initialTime?.toLocalTime() ?: LocalTime.now(india)
                 val timestamp = date.atTime(time).atZone(india).toInstant().toEpochMilli()
                 val entry = Entry(id = original?.id ?: 0, accountId = account, type = kind,
                     amountPaise = requireNotNull(value), categoryId = category, timestamp = timestamp,
                     payee = payee.trim().ifBlank { null }, note = note.trim().ifBlank { null },
+                    source = if (sms) Source.SMS else Source.MANUAL, upiRef = draft?.ref ?: original?.upiRef,
                     transferKey = original?.transferKey)
-                submit { if (original == null) ledger.record(entry) else ledger.edit(entry) }
+                submit {
+                    when {
+                        draft != null -> ledger.confirm(draft.token, entry)
+                        original == null -> ledger.record(entry)
+                        else -> ledger.edit(entry)
+                    }
+                }
             }, Modifier.fillMaxWidth(), enabled = valid && !busy) {
-                Text(if (original == null) "Save transaction" else "Save changes")
+                Text(if (draft != null) "Confirm payment" else if (original == null) "Save transaction" else "Save changes")
             }
             if (original != null) TextButton({ confirm = true }, enabled = !busy) {
                 Text(if (transfer) "Delete transfer" else "Delete transaction", color = MaterialTheme.colorScheme.error)

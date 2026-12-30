@@ -87,6 +87,49 @@ private const val BALANCES = """SELECT a.*, COALESCE(SUM(CASE WHEN e.type='INCOM
 
 @Dao
 abstract class Ledger {
+    @Query("SELECT * FROM SmsSettings WHERE id=1")
+    abstract fun settings(): Flow<SmsSettings?>
+    @Query("SELECT * FROM SmsSettings WHERE id=1")
+    abstract suspend fun currentSettings(): SmsSettings?
+    @Upsert abstract suspend fun saveSettings(value: SmsSettings)
+    @Query("SELECT * FROM SmsDraft ORDER BY timestamp, rowid")
+    abstract fun drafts(): Flow<List<SmsDraft>>
+    @Query("SELECT * FROM SmsDraft WHERE token=:token")
+    protected abstract suspend fun draft(token: String): SmsDraft?
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    protected abstract suspend fun markSeen(seen: SeenSms): Long
+    @Insert protected abstract suspend fun enqueue(draft: SmsDraft)
+    @Query("SELECT EXISTS(SELECT 1 FROM Entry WHERE upiRef=:ref)")
+    protected abstract suspend fun hasReference(ref: String): Boolean
+    @Query("DELETE FROM SmsDraft WHERE token=:token")
+    abstract suspend fun dismiss(token: String): Int
+    @Query("DELETE FROM SmsDraft")
+    protected abstract suspend fun clearDrafts()
+    @Query("DELETE FROM SeenSms")
+    protected abstract suspend fun clearSeen()
+
+    @Transaction
+    open suspend fun receive(sender: String, body: String, receivedAt: Long, expected: SmsSettings): Boolean {
+        if (!expected.enabled || currentSettings() != expected) return false
+        val start = account(Wallet.BANK)?.openingAt ?: return false
+        if (receivedAt < start) return false
+        val result = IndianBankSms(expected.suffix, start).parse(sender, body, receivedAt)
+        val item = SmsDraft.from(result, body) ?: return false
+        if (item.ref != null && hasReference(item.ref)) return false
+        if (markSeen(SeenSms(item.token)) == -1L) return false
+        enqueue(item)
+        return true
+    }
+
+    @Transaction
+    open suspend fun confirm(token: String, entry: Entry) {
+        val pending = requireNotNull(draft(token))
+        require(entry.id == 0L && entry.source == Source.SMS && entry.accountId == Wallet.BANK)
+        require(!entry.needsReview && entry.upiRef == pending.ref)
+        record(entry)
+        require(dismiss(token) == 1)
+    }
+
     @Query(BALANCES)
     abstract fun balances(): Flow<List<Balance>>
 
@@ -112,6 +155,8 @@ abstract class Ledger {
     @Transaction
     open suspend fun restart(bank: Long, cash: Long, date: LocalDate) {
         clearEntries()
+        clearDrafts()
+        clearSeen()
         configure(bank, cash, date)
     }
 
@@ -124,7 +169,7 @@ abstract class Ledger {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     protected abstract suspend fun seed(categories: List<Category>)
     @Insert protected abstract suspend fun insert(entries: List<Entry>)
-    @Query("SELECT MIN(timestamp) FROM Entry")
+    @Query("SELECT MIN(timestamp) FROM (SELECT timestamp FROM Entry UNION ALL SELECT timestamp FROM SmsDraft)")
     protected abstract suspend fun earliestEntry(): Long?
     @Query("SELECT * FROM Account WHERE id=:id")
     protected abstract suspend fun account(id: Wallet): Account?
@@ -167,7 +212,8 @@ abstract class Ledger {
     @Transaction
     open suspend fun edit(entry: Entry) {
         val original = requireNotNull(find(entry.id))
-        require(original.source == Source.MANUAL && entry.source == original.source)
+        require(entry.source == original.source && original.upiRef == entry.upiRef)
+        require(original.source != Source.SMS || entry.accountId == Wallet.BANK)
         require(original.transferKey == entry.transferKey && !entry.needsReview)
         val key = original.transferKey
         if (key == null) {
@@ -217,7 +263,8 @@ abstract class Ledger {
     }
 }
 
-@Database(entities = [Account::class, Category::class, Entry::class], version = 1)
+@Database(entities = [Account::class, Category::class, Entry::class, SmsSettings::class,
+    SeenSms::class, SmsDraft::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
 abstract class FinanceDb : RoomDatabase() {
     abstract fun ledger(): Ledger
 

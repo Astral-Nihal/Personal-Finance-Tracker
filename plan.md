@@ -57,11 +57,12 @@ Kotlin, Jetpack Compose, Room, WorkManager, Vico (charts), JUnit. No backend.
 ## 7. UPI auto-import (v1)
 UPI apps have no public API for your history, so read the **bank's** messages. This covers GPay, Paytm and BHIM payments made from your bank account.
 
-1. Request `RECEIVE_SMS`, and `READ_SMS` for past messages.
+1. In Review, enter the last four digits on the phone and enable incoming SMS import. Request `RECEIVE_SMS` for new messages. Only run a past-message scan on explicit request with `READ_SMS`.
 2. Match Indian Bank sender IDs in the form `XX-INDBNK-X` (variable letters) and verify the account's last four digits.
 3. Parse amount, debit or credit, payee, date and UPI reference with one regex per bank format.
-4. Skip any reference already saved.
-5. Send unclear results to Review. Ignore OTPs, offers and failed payments.
+4. Skip previously seen references, including dismissed items. If a reference is unavailable, use a fingerprint of the message. Keep extracted fields in Room without saving the SMS body.
+5. Queue matches for category selection and confirmation in Review. Ignore OTPs, offers and failed payments. Check manually entered payments before confirming, since they may lack a reference.
+6. Reset tracking clears entries, pending items and duplicate keys together. It keeps categories and the SMS import setting.
 
 **Bank SMS formats** (debit card only, no credit card)
 - Sent: `Sent Rs.X from A/c *NNNN on dd-MM-yy to PAYEE.RRN n.Avl Bal Rs.Y`
@@ -86,7 +87,8 @@ Columns: `date, time, type, amount, account, category, payee, note, source, upi_
 - [x] **M1:** project setup, database, accounts and opening balances
 - [x] **M2:** SMS parser with tests on anonymised samples
 - [x] **M3:** Home, manual entry, searchable History, editing, deletion and confirmed tracking reset
-- [ ] **M4:** SMS receiver, duplicate check, Review screen
+- [x] **M4:** SMS receiver, duplicate check, Review screen and optional inbox scan
+- [ ] Verify background delivery with an actual Indian Bank alert and compare against the bank statement
 - [ ] **M5:** monthly and yearly reports, category summary
 - [ ] **M6:** CSV export and backup/restore
 - [ ] Use v1 daily, note any missed payments

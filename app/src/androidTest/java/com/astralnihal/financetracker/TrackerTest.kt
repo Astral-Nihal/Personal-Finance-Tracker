@@ -6,6 +6,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 
@@ -19,6 +21,90 @@ class TrackerTest {
 
     private fun waitFor(label: String) {
         ui.waitUntil(8000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private val settings = SmsSettings("1234", true)
+    private val sender = "AX-INDBNK-S"
+    private val body = "Sent Rs.20.00 from A/c *1234 on 30-12-26 to Example.RRN 012345678901.Avl Bal Rs.79.00.Not you?SMS BLOCK to 1234567890-Bank"
+    private val date = java.time.LocalDate.of(2026, 12, 30)
+    private val arrival = date.startMillis() + 1000
+
+    @Test fun simulatedInboxAndLiveOverlap() = runBlocking {
+        val ledger = db.ledger()
+        ledger.configure(10000, 5000, date)
+        ledger.saveSettings(settings)
+        val credit = "Your A/c *1234 is credited with Rs.20.00 on 30-12-26 by Example. RRN 123456789012. Available balance is Rs. 120.00 - Bank"
+        val cursor = android.database.MatrixCursor(arrayOf("address", "date", "body"))
+        cursor.addRow(arrayOf<Any>("AX-OTHERX-T", arrival, body))
+        cursor.addRow(arrayOf<Any>(sender, arrival, "Your OTP is 000000"))
+        cursor.addRow(arrayOf<Any>(sender, arrival, credit))
+        cursor.addRow(arrayOf<Any>(sender, arrival + 1, body))
+        cursor.addRow(arrayOf<Any>(sender, arrival + 2, credit))
+        Assert.assertTrue(ledger.receive(sender, body, arrival + 1, settings))
+        Assert.assertEquals(1, cursor.use { importBankRows(it, ledger, settings) })
+        val pending = ledger.drafts().first()
+        Assert.assertEquals(listOf(Kind.INCOME, Kind.EXPENSE), pending.map { it.type })
+        val bank = ledger.balances().first().first().account
+        Assert.assertEquals(12000L.toBigInteger(), pending.first().expectedBalance(bank, emptyList()))
+    }
+
+    @Test fun duplicateAndReviewRules() = runBlocking {
+        val ledger = db.ledger()
+        ledger.configure(10000, 5000, date)
+        Assert.assertFalse(ledger.receive(sender, body, arrival, settings))
+        ledger.saveSettings(settings)
+        Assert.assertFalse(ledger.receive(sender, body.replace("1234 on", "4567 on"), arrival, settings))
+        Assert.assertFalse(ledger.receive(sender, body.replace("30-12", "29-12"), arrival, settings))
+        val results = List(4) { async { ledger.receive(sender, body, arrival, settings) } }.awaitAll()
+        Assert.assertEquals(1, results.count { it })
+        val draft = ledger.drafts().first().single()
+        Assert.assertEquals(10000L, ledger.balances().first().first().current)
+        Assert.assertTrue(ledger.history().first().isEmpty())
+        val invalid = Entry(accountId = Wallet.BANK, type = Kind.EXPENSE, amountPaise = 2000,
+            categoryId = "INCOME_Gift", timestamp = arrival, source = Source.SMS, upiRef = draft.ref)
+        Assert.assertTrue(runCatching { ledger.confirm(draft.token, invalid) }.isFailure)
+        Assert.assertEquals(draft, ledger.drafts().first().single())
+        ledger.dismiss(draft.token)
+        Assert.assertFalse(ledger.receive("JD-INDBNK-P", body, arrival + 100, settings))
+        val missing = body.replace("012345678901", "01234567890")
+        Assert.assertTrue(ledger.receive(sender, missing, arrival, settings))
+        Assert.assertFalse(ledger.receive(sender, missing, arrival, settings))
+        val partial = ledger.drafts().first().single()
+        Assert.assertNull(partial.ref)
+        Assert.assertEquals(SmsResult.Reason.REFERENCE, partial.reason)
+        Assert.assertEquals(2000L, partial.amount)
+        ledger.restart(10000, 5000, date)
+        Assert.assertTrue(ledger.drafts().first().isEmpty())
+        Assert.assertTrue(ledger.receive(sender, body, arrival, settings))
+        ledger.saveSettings(settings.copy(enabled = false))
+        Assert.assertFalse(ledger.receive(sender, missing, arrival, settings))
+    }
+
+    @Test fun confirmSmsPayment() {
+        val ledger = db.ledger()
+        runBlocking {
+            ledger.configure(10000, 5000, date)
+            ledger.saveSettings(settings)
+            ledger.receive(sender, body, arrival, settings)
+        }
+        ui.setContent { MaterialTheme { Tracker(ledger) {} } }
+        waitFor("Review")
+        ui.onNodeWithText("Review").performClick()
+        waitFor("Review payment")
+        ui.onNodeWithText("Balance mismatch", substring = true).assertExists()
+        ui.onNodeWithText("Review payment").performScrollTo().performClick()
+        ui.onNodeWithText("Choose category").performScrollTo().performClick()
+        ui.onNodeWithText("Food").performClick()
+        ui.onNodeWithText("Confirm payment").performScrollTo().performClick()
+        waitFor("No payments waiting for review.")
+        runBlocking {
+            val saved = ledger.history().first().single()
+            Assert.assertEquals("012345678901", saved.upiRef)
+            Assert.assertEquals(Source.SMS, saved.source)
+            Assert.assertEquals(8000L, ledger.balances().first().first().current)
+            ledger.edit(saved.copy(note = "Edited"))
+            Assert.assertFalse(ledger.receive(sender, body, arrival, settings))
+        }
     }
 
     @Test fun manualExpenseLifecycle() {
