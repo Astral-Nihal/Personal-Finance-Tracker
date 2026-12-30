@@ -29,6 +29,26 @@ class TrackerTest {
     private val date = java.time.LocalDate.of(2026, 12, 30)
     private val arrival = date.startMillis() + 1000
 
+    @Test fun fileControlsAndPasswordConfirmation() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(1000, 2000, today()) }
+        ui.setContent { MaterialTheme { Tracker(ledger) {} } }
+        waitFor("Accounts")
+        ui.onNodeWithText("Accounts").performClick()
+        ui.onNodeWithText("Export and backup").performScrollTo().performClick()
+        ui.onNodeWithText("Month").performClick()
+        ui.onNodeWithText("Export CSV").assertIsEnabled()
+        ui.onNodeWithText("Year").performClick()
+        ui.onNodeWithText("All time").performClick()
+        ui.onNodeWithText("Create backup").performScrollTo().performClick()
+        ui.onNodeWithText("Choose location").assertIsNotEnabled()
+        ui.onNodeWithText("Password").performTextInput("Testing12345")
+        ui.onNodeWithText("Repeat password").performTextInput("Testing12345")
+        ui.onNodeWithText("Choose location").assertIsEnabled()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithText("Choose backup").performScrollTo().assertIsEnabled()
+    }
+
     @Test fun reportNavigationAndCategoryDetails() {
         val ledger = db.ledger()
         val now = today()

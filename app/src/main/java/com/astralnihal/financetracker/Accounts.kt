@@ -76,6 +76,10 @@ fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
         }
     }
     BackHandler(page != "accounts") { if (!saving) navigate("accounts") }
+    if (page == "files") {
+        DataFiles(ledger, accounts.firstOrNull()?.account?.openingAt) { navigate("accounts") }
+        return
+    }
     if (page == "sms") {
         Column(Modifier.safeDrawingPadding()) {
             TextButton({ navigate("accounts") }) { Text("‹  Back to accounts") }
@@ -128,7 +132,12 @@ fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (page == "accounts") TextButton({ navigate("sms") }) { Text("Test SMS reception") }
+            if (page == "accounts") {
+                OutlinedButton({ navigate("files") }, Modifier.fillMaxWidth()) {
+                    Text(if (accounts.isEmpty()) "Restore from backup" else "Export and backup")
+                }
+                TextButton({ navigate("sms") }) { Text("Test SMS reception") }
+            }
             if (page == "accounts" && accounts.isNotEmpty()) {
                 TextButton({ navigate("restart") }) {
                     Text("Reset tracking", color = MaterialTheme.colorScheme.error)

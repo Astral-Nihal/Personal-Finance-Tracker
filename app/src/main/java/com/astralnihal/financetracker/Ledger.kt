@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 
 val india = ZoneId.of("Asia/Kolkata")
 fun today() = LocalDate.now(india)
@@ -24,9 +25,11 @@ enum class Wallet(val label: String) { BANK("Indian Bank"), CASH("Cash") }
 enum class Kind { INCOME, EXPENSE }
 enum class Source { MANUAL, SMS, NOTIFICATION }
 
+@Serializable
 @Entity
 data class Account(@PrimaryKey val id: Wallet, val openingBalancePaise: Long, val openingAt: Long)
 
+@Serializable
 @Entity
 data class Category(
     @PrimaryKey val id: String,
@@ -47,6 +50,7 @@ private val defaults = buildList {
     }
 }
 
+@Serializable
 @Entity(
     foreignKeys = [
         ForeignKey(Account::class, ["id"], ["accountId"]),
@@ -87,6 +91,47 @@ private const val BALANCES = """SELECT a.*, COALESCE(SUM(CASE WHEN e.type='INCOM
 
 @Dao
 abstract class Ledger {
+    @Query("SELECT * FROM Account ORDER BY id")
+    protected abstract suspend fun allAccounts(): List<Account>
+    @Query("SELECT * FROM Category ORDER BY id")
+    protected abstract suspend fun allCategories(): List<Category>
+    @Query("SELECT * FROM Entry ORDER BY timestamp, id")
+    protected abstract suspend fun allEntries(): List<Entry>
+    @Query("SELECT * FROM SmsDraft ORDER BY timestamp, rowid")
+    protected abstract suspend fun allDrafts(): List<SmsDraft>
+    @Query("SELECT * FROM SeenSms ORDER BY token")
+    protected abstract suspend fun allSeen(): List<SeenSms>
+    @Query("DELETE FROM Category")
+    protected abstract suspend fun clearCategories()
+    @Query("DELETE FROM SmsSettings")
+    protected abstract suspend fun clearSettings()
+    @Insert protected abstract suspend fun restoreSeen(rows: List<SeenSms>)
+    @Insert protected abstract suspend fun restoreDrafts(rows: List<SmsDraft>)
+
+    @Transaction
+    open suspend fun exportData() = LedgerData(allAccounts(), allCategories(), allEntries(),
+        currentSettings(), allDrafts(), allSeen())
+
+    @Transaction
+    open suspend fun restore(data: LedgerData, expected: LedgerData) {
+        data.validate()
+        // An incoming SMS or another edit during the preview must not be lost.
+        if (exportData() != expected) throw LedgerChanged()
+        clearEntries()
+        clearDrafts()
+        clearSettings()
+        clearSeen()
+        clearCategories()
+        save(data.accounts)
+        seed(data.categories)
+        insert(data.entries)
+        data.settings?.let { saveSettings(it) }
+        restoreSeen(data.seen)
+        restoreDrafts(data.pending)
+        verifyBalances()
+        check(exportData() == data)
+    }
+
     @Query("SELECT * FROM SmsSettings WHERE id=1")
     abstract fun settings(): Flow<SmsSettings?>
     @Query("SELECT * FROM SmsSettings WHERE id=1")

@@ -81,6 +81,13 @@ Columns: `date, time, type, amount, account, category, payee, note, source, upi_
 
 - Export a month, a year or everything, using the Android file picker.
 - Quote fields properly, and prefix text starting with `= + - @` with `'` so spreadsheets don't run it as a formula.
+- CSV includes confirmed ledger rows, including both transfer legs. Import `upi_ref` as Text in Excel to preserve leading zeros. Excel's legacy text importer can split quoted multiline notes.
+
+### Backup and recovery
+- Open Accounts → Export and backup. Choose a private destination using the system picker. CSV files are unencrypted.
+- Create a password-protected `.pft` backup of accounts, categories, transactions, SMS preferences, pending reviews and duplicate keys. Keep the password separately. The file limit is 16 MiB.
+- Choose a backup from Accounts or the first-run opening balance screen. Unlock and review the preview. Confirming replaces all local records in one transaction. Back up newer changes first.
+- Android SMS permissions are device-specific. Check Review after restoring on a new phone.
 
 ## 9. Build order
 - [x] **M0:** verify incoming SMS reception on the CMF Phone 1
@@ -90,7 +97,7 @@ Columns: `date, time, type, amount, account, category, payee, note, source, upi_
 - [x] **M4:** SMS receiver, duplicate check, Review screen and optional inbox scan
 - [x] Verify background delivery with an actual Indian Bank alert and compare against the bank statement
 - [x] **M5:** monthly and yearly reports, interactive calendar-year trend, category shares and transaction drill-down
-- [ ] **M6:** CSV export and backup/restore
+- [x] **M6:** CSV export and backup/restore
 - [ ] Use v1 daily, note any missed payments
 - [ ] **Later:** notification reading, if payments are being missed
 

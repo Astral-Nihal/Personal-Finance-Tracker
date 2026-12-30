@@ -9,6 +9,51 @@ import org.junit.Test
 import java.util.UUID
 
 class LedgerTest {
+    @Test fun encryptedBackupRestoreAndRollback() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, FinanceDb::class.java).build()
+        val fresh = Room.inMemoryDatabaseBuilder(context, FinanceDb::class.java).build()
+        try {
+            val ledger = db.ledger()
+            val date = today()
+            val time = date.startMillis()
+            ledger.configure(15000, 3000, date)
+            ledger.transfer(Wallet.BANK, Wallet.CASH, 500, time)
+            ledger.record(Entry(accountId = Wallet.CASH, type = Kind.EXPENSE, amountPaise = 100,
+                categoryId = "EXPENSE_Food", timestamp = time, note = "Sample"))
+            val settings = SmsSettings("1234", true)
+            ledger.saveSettings(settings)
+            val day = date.format(java.time.format.DateTimeFormatter.ofPattern("dd-MM-yy", java.util.Locale.ENGLISH))
+            val body = "Sent Rs.20.00 from A/c *1234 on $day to Test.RRN 012345678901.Avl Bal Rs.125.00"
+            assertTrue(ledger.receive("AX-INDBNK-S", body, time, settings))
+            val before = ledger.exportData()
+            val password = "example-only-test".toCharArray()
+            val file = BackupFile.encode(before, password)
+            val data = BackupFile.decode(file.inputStream(), password).data
+            val target = fresh.ledger()
+            target.restore(data, target.exportData())
+            assertEquals(before, target.exportData())
+            assertEquals(listOf(14500L, 3400L), target.balances().first().map { it.current })
+            assertFalse(target.receive("AX-INDBNK-S", body, time, settings))
+            assertEquals(3, data.writeCsv(java.io.ByteArrayOutputStream(), ExportRange.ALL, java.time.YearMonth.from(date)))
+            val broken = data.copy(entries = data.entries.drop(1))
+            assertTrue(runCatching { target.restore(broken, before) }.isFailure)
+            val overflow = data.copy(accounts = data.accounts.map {
+                if (it.id == Wallet.CASH) it.copy(openingBalancePaise = Long.MAX_VALUE) else it
+            })
+            assertTrue(runCatching { target.restore(overflow, before) }.isFailure)
+            assertEquals(before, target.exportData())
+            target.dismiss("012345678901")
+            assertTrue(runCatching { target.restore(data, before) }.exceptionOrNull() is LedgerChanged)
+            assertTrue(target.exportData().pending.isEmpty())
+            target.restore(data, target.exportData())
+            assertEquals(before, target.exportData())
+        } finally {
+            db.close()
+            fresh.close()
+        }
+    }
+
     @Test fun editDeleteAndRestart() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, FinanceDb::class.java).build()

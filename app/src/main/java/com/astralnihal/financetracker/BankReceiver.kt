@@ -9,15 +9,19 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.security.MessageDigest
 import kotlinx.coroutines.*
+import kotlinx.serialization.Serializable
 
+@Serializable
 @Entity
 data class SmsSettings(val suffix: String, val enabled: Boolean, @PrimaryKey val id: Int = 1) {
     init { require(suffix.matches(Regex("[0-9]{4}")) && id == 1) }
 }
 
+@Serializable
 @Entity
 data class SeenSms(@PrimaryKey val token: String)
 
+@Serializable
 @Entity
 data class SmsDraft(
     @PrimaryKey val token: String,
