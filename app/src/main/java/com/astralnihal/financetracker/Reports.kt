@@ -1,6 +1,9 @@
 package com.astralnihal.financetracker
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import ir.ehsannarmani.compose_charts.*
@@ -35,6 +38,7 @@ import java.util.Locale
 private val monthTitle = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
 private val secondaryText: Color @Composable get() = muted
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun Reports(store: ReportStore, day: LocalDate,
                      openingAt: Long, open: (Long) -> Unit) {
@@ -58,99 +62,141 @@ internal fun Reports(store: ReportStore, day: LocalDate,
     val selected = report.spending.find { it.category.id == detail }
     val colors = listOf(expenseText, actionColor, lerp(palette.main, palette.accent, .45f),
         palette.light, lerp(expenseText, palette.main, .55f), palette.accent, palette.main, muted)
-    if (selected != null) {
-        BackHandler(LocalTabActive.current) { detail = null }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(pageInset),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                Action({ detail = null }) {
-                    Glyph(Mark.PREV, actionColor, 16.dp)
-                    Text("  Back to reports")
-                }
-                Heading(selected.category.name)
-                Text(title, color = secondaryText)
-                Spacer(Modifier.height(16.dp))
-                Text(money(selected.amount), style = MaterialTheme.typography.headlineMedium, color = expenseText)
-                Text("${selected.share} of spending", color = secondaryText)
-                if (selected.entries.isEmpty()) Text("No expenses in this category.")
-            }
-            items(selected.entries, key = { it.id }) { entry ->
-                TransactionRow(entry, selected.category.name) { open(entry.id) }
-            }
-        }
-        return
-    }
 
     fun step(delta: Long) {
         selection = (if (yearly) period.plusYears(delta) else period.plusMonths(delta)).coerceIn(first, last)
     }
-    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(pageInset),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Heading("Reports")
-                if (period != last) Action({ selection = null }) { Text("Current") } else Spacer(Modifier.height(48.dp))
+    val motion = LocalMotion.current
+    val target = selected?.category?.id
+    val state = remember { SeekableTransitionState(target) }
+    val transition = rememberTransition(state, label = "Report category")
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(target, motion) {
+        if (motion) state.animateTo(target) else state.snapTo(target)
+    }
+    PredictiveBackHandler(enabled = LocalTabActive.current && target != null) { events ->
+        try {
+            events.collect { event ->
+                if (motion) state.seekTo(event.progress.coerceIn(0f, 1f), null)
             }
-            Spacer(Modifier.height(12.dp))
-            SliderTabs(listOf("Monthly", "Yearly"), if (yearly) 1 else 0, { yearly = it == 1 })
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Action({ step(-1) }, Modifier.semantics { contentDescription = "Previous period" }, enabled = if (yearly) period.year > first.year else period > first) {
-                    Glyph(Mark.PREV, actionColor)
-                }
-                ChangingAmount(title, MaterialTheme.typography.titleMedium)
-                Action({ step(1) }, Modifier.semantics { contentDescription = "Next period" }, enabled = if (yearly) period.year < last.year else period < last) {
-                    Glyph(Mark.NEXT, actionColor)
-                }
+            detail = null
+        } catch (cancelled: CancellationException) {
+            // Reverse the same transition, keeping the detail list and scroll position.
+            scope.launch { state.animateTo(target) }
+            throw cancelled
+        }
+    }
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+        transition.AnimatedContent(transitionSpec = {
+            val direction = if (targetState == null) -1 else 1
+            if (!motion) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            else ((fadeIn(Motion.focus(true)) + slideInHorizontally(Motion.expand()) { it * direction / 12 })
+                togetherWith (fadeOut(Motion.focus(true)) + slideOutHorizontally(Motion.expand()) { -it * direction / 12 }))
+                .using(null)
+        }) { id ->
+            val visibility = this
+            @Composable
+            fun link(key: String, part: String): Modifier {
+                if (!motion) return Modifier
+                return Modifier.sharedBounds(
+                    rememberSharedContentState(key to part), visibility,
+                    boundsTransform = { _, _ -> Motion.expand() },
+                    enter = fadeIn(Motion.focus(true)), exit = fadeOut(Motion.focus(true))
+                )
             }
-            TotalsCard(report.totals)
-        }
-        item {
-            if (!yearly) {
-                val days = year.days[period.monthValue - 1]
-                key(period) { DailyFlow(days, incomeText, expenseText) }
-            } else Trend(report.trend, period.year, first, last) {
-                selection = it
-                yearly = false
-            }
-        }
-        item {
-            Text("Spending by category", Modifier.padding(top = 6.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge, color = ink)
-            Text(if (report.totals.spent.signum() == 0) "No spending recorded for this period."
-                else "Tap a category to see its transactions.", color = secondaryText,
-                style = MaterialTheme.typography.bodySmall)
-            if (spending.size > 1) SpendingRing(report, colors) { detail = it }
-        }
-        itemsIndexed(spending, key = { _, line -> line.category.id }) { index, line ->
-            val color = colors[index % colors.size]
-            GlassPanel((if (LocalMotion.current) Modifier.animateItem() else Modifier).touch { detail = line.category.id }) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(10.dp).background(color, CircleShape))
-                        Spacer(Modifier.width(10.dp))
-                        Text(line.category.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        Text(line.share, color = secondaryText, style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.width(12.dp))
-                        Text(money(line.amount), fontWeight = FontWeight.SemiBold, color = expenseText)
+            val category = report.spending.find { it.category.id == id }
+            if (category != null) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(),
+                    verticalArrangement = Arrangement.spacedBy(sectionGap)) {
+                    item {
+                        Action({ detail = null }) {
+                            Glyph(Mark.PREV, actionColor, 16.dp)
+                            Text("  Back to reports")
+                        }
+                        Box(link(category.category.id, "title")) { Heading(category.category.name) }
+                        Text(title, color = secondaryText)
+                        Spacer(Modifier.height(16.dp))
+                        Text(money(category.amount), link(category.category.id, "amount"), style = MaterialTheme.typography.headlineMedium, color = expenseText)
+                        Text("${category.share} of spending", color = secondaryText)
+                        if (category.entries.isEmpty()) Text("No expenses in this category.")
+                    }
+                    items(category.entries, key = { it.id }) { entry ->
+                        TransactionRow(entry, category.category.name) { open(entry.id) }
                     }
                 }
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = pagePadding(),
+                    verticalArrangement = Arrangement.spacedBy(sectionGap)) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Heading("Reports")
+                            if (period != last) Action({ selection = null }) { Text("Current") } else Spacer(Modifier.height(48.dp))
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        SliderTabs(listOf("Monthly", "Yearly"), if (yearly) 1 else 0, { yearly = it == 1 })
+                        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Action({ step(-1) }, Modifier.semantics { contentDescription = "Previous period" }, enabled = if (yearly) period.year > first.year else period > first) {
+                                Glyph(Mark.PREV, actionColor)
+                            }
+                            ChangingAmount(title, MaterialTheme.typography.titleMedium)
+                            Action({ step(1) }, Modifier.semantics { contentDescription = "Next period" }, enabled = if (yearly) period.year < last.year else period < last) {
+                                Glyph(Mark.NEXT, actionColor)
+                            }
+                        }
+                        TotalsCard(report.totals)
+                    }
+                    item {
+                        if (!yearly) {
+                            val days = year.days[period.monthValue - 1]
+                            key(period) { DailyFlow(days, incomeText, expenseText) }
+                        } else Trend(report.trend, period.year, first, last) {
+                            selection = it
+                            yearly = false
+                        }
+                    }
+                    item {
+                        Text("Spending by category", Modifier.padding(top = 6.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge, color = ink)
+                        Text(if (report.totals.spent.signum() == 0) "No spending recorded for this period."
+                            else "Tap a category to see its transactions.", color = secondaryText,
+                            style = MaterialTheme.typography.bodySmall)
+                        if (spending.size > 1) SpendingRing(report, colors) { detail = it }
+                    }
+                    itemsIndexed(spending, key = { _, line -> line.category.id }) { index, line ->
+                        val color = colors[index % colors.size]
+                        GlassPanel((if (LocalMotion.current) Modifier.animateItem() else Modifier).touch { detail = line.category.id }) {
+                            Column(Modifier.padding(panelInset), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(10.dp).background(color, CircleShape))
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(Modifier.weight(1f)) {
+                                    Text(line.category.name, link(line.category.id, "title"), fontWeight = FontWeight.SemiBold)
+                                }
+                                    Text(line.share, color = secondaryText, style = MaterialTheme.typography.bodySmall)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(money(line.amount), link(line.category.id, "amount"), fontWeight = FontWeight.SemiBold, color = expenseText)
+                                }
+                            }
+                        }
+                    }
+                    item { Text("Both accounts · Confirmed entries only · Transfers excluded",
+                        style = MaterialTheme.typography.bodySmall, color = secondaryText) }
+                }
             }
         }
-        item { Text("Both accounts · Confirmed entries only · Transfers excluded",
-            style = MaterialTheme.typography.bodySmall, color = secondaryText) }
     }
 }
 
 @Composable
 private fun TotalsCard(totals: Totals) {
     GlassPanel(hero = true) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(panelInset), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Net cash flow", style = MaterialTheme.typography.labelLarge)
             ChangingAmount(money(totals.net), MaterialTheme.typography.headlineMedium,
                 when (totals.net.signum()) { 1 -> incomeText; -1 -> expenseText; else -> ink })
             Hairline(Modifier.padding(vertical = 6.dp), color = ink.copy(alpha = .13f))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(sectionGap)) {
                 Column(Modifier.weight(1f)) {
                     Text("Received", style = MaterialTheme.typography.labelLarge)
                     ChangingAmount(money(totals.received), MaterialTheme.typography.titleMedium, incomeText)
@@ -191,14 +237,14 @@ private fun Trend(months: List<Totals>, year: Int, first: YearMonth, last: YearM
     val tracked = months.subList(start, end)
     val max = tracked.maxOf { maxOf(it.spent, it.received) }
     GlassPanel() {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(panelInset), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
             if (tracked.size == 1) {
                 val date = YearMonth.of(year, start + 1)
                 val totals = tracked.single()
                 val title = date.format(monthTitle)
                 Column(Modifier.fillMaxWidth().touch { select(date) }.semantics {
                     contentDescription = "$title, received ${money(totals.received)}, spent ${money(totals.spent)}"
-                }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                }, verticalArrangement = Arrangement.spacedBy(sectionGap)) {
                     Text("Cash flow · $title", style = MaterialTheme.typography.titleMedium)
                     if (max.signum() == 0) Text("No activity yet", color = muted)
                     else {

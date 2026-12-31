@@ -2,7 +2,6 @@ package com.astralnihal.financetracker
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -39,8 +38,6 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal val pageInset = 18.dp
-
 @Composable
 internal fun FormHeader(title: String, action: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
@@ -54,7 +51,7 @@ internal fun FormHeader(title: String, action: @Composable () -> Unit) {
 internal fun Action(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                     mark: Mark? = null, destructive: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val tint = if (destructive) MaterialTheme.colorScheme.error else actionColor
-    val shape = RoundedCornerShape(15.dp)
+    val shape = fieldShape
     val surface = Modifier.clip(shape)
         .background(tint.copy(alpha = if (destructive) .095f else .075f))
         .border(1.dp, tint.copy(alpha = if (destructive) .20f else .11f), shape)
@@ -154,9 +151,9 @@ internal fun Prompt(onDismissRequest: () -> Unit, title: @Composable () -> Unit,
                     text: @Composable () -> Unit, confirmButton: @Composable () -> Unit,
                     dismissButton: (@Composable () -> Unit)? = null) {
     Dialog(onDismissRequest) {
-        Column(Modifier.fillMaxWidth().maskedEntrance().clip(glassShape)
-            .background(MaterialTheme.colorScheme.surface).glass().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxWidth().maskedEntrance().clip(modalShape)
+            .background(MaterialTheme.colorScheme.surface).glass(modalShape).padding(pageInset),
+            verticalArrangement = Arrangement.spacedBy(sectionGap)) {
             ProvideTextStyle(MaterialTheme.typography.titleLarge, title)
             Box(Modifier.weight(1f, fill = false).rubberBand().verticalScroll(rememberScrollState())) { text() }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
@@ -175,7 +172,7 @@ internal class MenuChoice<T>(
     fun Rows(enabled: Boolean, close: () -> Unit) {
         options.forEach { option ->
             val active = current == option
-            Row(Modifier.fillMaxWidth().background(if (active) actionColor.copy(alpha = .10f) else Color.Transparent, fieldShape)
+            Row(Modifier.fillMaxWidth().background(if (active) actionColor.copy(alpha = .10f) else Color.Transparent, menuSelectionShape)
                 .clickable(null, pressIndication(), enabled, role = Role.Button) { close(); choose(option) }.semantics { selected = active }
                 .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -226,7 +223,7 @@ internal fun InlineMenus(vararg menus: MenuChoice<*>) {
             key(index) {
                 val interactive = if (showing) Modifier else Modifier.clearAndSetSemantics {}
                 Column(interactive.fillMaxWidth().padding(top = 6.dp).glass(fieldShape)
-                    .heightIn(max = 244.dp).padding(5.dp).verticalScroll(rememberScrollState())) {
+                    .heightIn(max = 244.dp).padding(selectionInset).verticalScroll(rememberScrollState())) {
                     menus.getOrNull(index)?.Rows(showing) { open = -1 }
                 }
             }
@@ -301,7 +298,7 @@ internal fun CalendarPrompt(initial: LocalDate, first: LocalDate, close: () -> U
 
 @Composable
 internal fun Notice(state: SnackbarHostState) {
-    SnackbarHost(state) { data ->
+    SnackbarHost(state, Modifier.padding(LocalPageInsets.current)) { data ->
         Row(Modifier.padding(12.dp).background(ink, glassShape).padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(data.visuals.message, Modifier.weight(1f).padding(vertical = 8.dp), color = onFill(ink))

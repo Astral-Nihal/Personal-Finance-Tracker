@@ -82,8 +82,8 @@ fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
             }
         }
     }
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(pageInset),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(),
+        verticalArrangement = Arrangement.spacedBy(sectionGap)) {
         item { Heading("Review") }
         item { ImportControls(ledger, loaded.value, bank.openingAt, scanning, scanStatus, ::scan) }
         item {
@@ -92,8 +92,8 @@ fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
                 else "Review oldest first. Only confirmed payments affect your balance.")
         }
         items(pending, key = { it.token }) { draft ->
-            GlassPanel() {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassPanel(shape = controlPanelShape) {
+                Column(Modifier.fillMaxWidth().padding(panelInset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val received = draft.type == Kind.INCOME
                     Text(if (received) "Received from" else "Sent to", color = ink)
                     Text(draft.payee ?: "Unknown party", style = MaterialTheme.typography.titleMedium)
@@ -112,7 +112,7 @@ fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
                                 color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(sectionGap)) {
                         PrimaryButton({ review(draft.token) }, Modifier.weight(1f)) { Text("Review payment") }
                         Action({ discard = draft }, Modifier.heightIn(min = 54.dp), mark = Mark.CLOSE) { Text("Dismiss") }
                     }
@@ -176,12 +176,12 @@ private fun ImportControls(ledger: Ledger, settings: SmsSettings?, opening: Long
             scan(settings)
         } else feedback = "Inbox scan skipped."
     }
-    GlassPanel() {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    GlassPanel(shape = controlPanelShape) {
+        Column(Modifier.fillMaxWidth().padding(panelInset), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
             Text("Indian Bank SMS", style = MaterialTheme.typography.titleLarge, color = ink)
-            if (active && settings != null) {
+            if (active) {
                 Text("New messages · On for account ending ${settings.suffix}")
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(sectionGap)) {
                     GlassButton({ ask = true }, Modifier.weight(1f), enabled = !busy && !scanning) { Text("Scan inbox") }
                     Action({ runTask {
                         ledger.saveSettings(settings.copy(enabled = false))

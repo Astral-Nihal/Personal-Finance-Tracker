@@ -1,6 +1,9 @@
 package com.astralnihal.financetracker
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
@@ -145,8 +148,42 @@ class TrackerTest {
         ui.onNodeWithText("All accounts").assertDoesNotExist()
     }
 
+    private lateinit var dispatcher: OnBackPressedDispatcher
+
+    private fun gesture(commit: Boolean) {
+        ui.runOnIdle {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 300f, .58f, BackEventCompat.EDGE_LEFT))
+        }
+        ui.mainClock.advanceTimeBy(64)
+        ui.runOnUiThread {
+            if (commit) dispatcher.onBackPressed() else dispatcher.dispatchOnBackCancelled()
+        }
+        ui.waitForIdle()
+    }
+
+    @Test fun predictiveBackCancelsAndCommitsWithoutLosingFormOrTabState() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(10000, 5000, today()) }
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithText("Accounts").performClick()
+        ui.onNodeWithText("Transfer money").performClick()
+        ui.onNodeWithText("Cancel").assertExists()
+        gesture(false)
+        ui.onNodeWithText("Cancel").assertExists()
+        gesture(true)
+        waitFor("Edit opening balances")
+        gesture(false)
+        ui.onNodeWithText("Edit opening balances").assertExists()
+        gesture(true)
+        waitFor("Total balance")
+        Assert.assertTrue(runBlocking { ledger.history().first().isEmpty() })
+    }
+
     private fun render(ledger: Ledger) {
         ui.setContent {
+            dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
             val current = remember { mutableStateOf(palettes.first { it.name == "Deep Cobalt" }) }
             val mode = remember { mutableStateOf(Mode.LIGHT) }
             val reduce = remember { mutableStateOf(false) }
@@ -195,6 +232,36 @@ class TrackerTest {
         checkPage("skeletonYear")
         ui.runOnIdle { page.value = Skeleton.Review; payments.value = false }
         checkPage("skeletonEmpty")
+    }
+
+    @Test fun historyScrollsBehindDockAndLastTransactionClearsIt() {
+        val ledger = db.ledger()
+        runBlocking {
+            ledger.configure(100000, 50000, today())
+            repeat(24) { index ->
+                ledger.record(Entry(accountId = Wallet.CASH, type = Kind.EXPENSE, amountPaise = 100,
+                    categoryId = "EXPENSE_Food", timestamp = today().startMillis() + index, payee = "Sample $index"))
+            }
+        }
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithText("History").performTouchInput { click() }
+        waitFor("24 transactions")
+        val list = ui.onNode(hasScrollToIndexAction())
+        val dock = ui.onNodeWithContentDescription("Add transaction").fetchSemanticsNode().boundsInRoot
+        val viewport = list.fetchSemanticsNode().boundsInRoot
+        Assert.assertTrue("History should extend behind the dock", viewport.bottom >= dock.bottom)
+        list.performScrollToIndex(10)
+        sampleScreen("edgeHistory")
+        list.performScrollToIndex(24)
+        val last = ui.onNodeWithText("Sample 0")
+        last.assertIsDisplayed()
+        Assert.assertTrue("Last row is obstructed", last.fetchSemanticsNode().boundsInRoot.bottom < dock.top)
+        sampleScreen("edgeEnd")
+        last.performTouchInput { click() }
+        waitFor("Edit transaction")
+        ui.onNodeWithText("Cancel").performClick()
+        waitFor("Sample 0")
     }
 
     @Test fun repeatedNavigation() {
@@ -390,9 +457,14 @@ class TrackerTest {
         val title = now.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH))
         ui.onNodeWithContentDescription("$title, received", substring = true).performClick()
         ui.onNodeWithText(title).assertExists()
-        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Food"))
+        // Scroll through the dock overlap before sending a real touch to the row.
+        ui.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
         ui.onNodeWithText("25%").assertExists()
-        ui.onNodeWithText("Food").performClick()
+        val food = ui.onNodeWithText("Food")
+        val dock = ui.onNodeWithContentDescription("Add transaction").fetchSemanticsNode().boundsInRoot
+        Assert.assertTrue(food.fetchSemanticsNode().boundsInRoot.bottom < dock.top)
+        sampleScreen("edgeCategory")
+        food.performTouchInput { click() }
         waitFor("Test lunch")
         ui.onNodeWithText("Test bill").assertDoesNotExist()
         ui.onNodeWithText("January").assertDoesNotExist()
@@ -402,6 +474,11 @@ class TrackerTest {
         ui.onNodeWithContentDescription("Drag down to dismiss").assertDoesNotExist()
         ui.onNodeWithText("Cancel").performClick()
         waitFor("Test lunch")
+        gesture(false)
+        ui.onNodeWithText("Test lunch").assertExists()
+        gesture(true)
+        waitFor("25%")
+        ui.onNodeWithText("Test lunch").assertDoesNotExist()
     }
 
     @Test fun simulatedInboxAndLiveOverlap() = runBlocking {

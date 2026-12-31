@@ -1,6 +1,5 @@
 package com.astralnihal.financetracker
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,7 +39,9 @@ fun Accounts(ledger: Ledger, accounts: List<Balance>, smsTest: @Composable () ->
     var page by pageState
     var saving by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var arrival by remember { mutableIntStateOf(0) }
     fun navigate(target: String) {
+        arrival = if (target == "accounts") -1 else 1
         error = null
         page = target
     }
@@ -70,23 +71,27 @@ fun Accounts(ledger: Ledger, accounts: List<Balance>, smsTest: @Composable () ->
             }
         }
     }
-    BackHandler(page != "accounts") { if (!saving) navigate("accounts") }
+    val back = rememberBackPreview(page != "accounts" && page != "files", saving) { navigate("accounts") }
+    val transition = Modifier.arrive(page, arrival).backTransform(back)
     if (page == "files") {
-        DataFiles(ledger, accounts.firstOrNull()?.account?.openingAt) { navigate("accounts") }
+        Box(transition) {
+            DataFiles(ledger, accounts.firstOrNull()?.account?.openingAt) { navigate("accounts") }
+        }
         return
     }
     if (page == "sms") {
-        Column(Modifier.safeDrawingPadding()) {
+        Column(transition.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
+            .padding(pagePadding()), verticalArrangement = Arrangement.spacedBy(panelInset)) {
             Action({ navigate("accounts") }, mark = Mark.PREV) { Text("Back to accounts") }
             smsTest()
         }
         return
     }
-    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent, snackbarHost = { Notice(messages) }) { inset ->
+    Scaffold(modifier = transition, containerColor = androidx.compose.ui.graphics.Color.Transparent, snackbarHost = { Notice(messages) }) { inset ->
         Column(
             Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset).imePadding().verticalScroll(key(page) { rememberScrollState() })
-                .padding(pageInset),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(pagePadding()),
+            verticalArrangement = Arrangement.spacedBy(panelInset)
         ) {
             if (page != "accounts") {
                 val title = when (page) {
@@ -109,11 +114,11 @@ fun Accounts(ledger: Ledger, accounts: List<Balance>, smsTest: @Composable () ->
                 else -> {
                     Heading("Accounts")
                     Text("Tracking since ${openingDate(accounts).format(dateFormat)}", color = muted)
-                    GlassPanel(Modifier.fillMaxWidth()) {
+                    GlassPanel(Modifier.fillMaxWidth(), shape = controlPanelShape) {
                         Column {
                             accounts.forEach { row ->
-                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                                Row(Modifier.fillMaxWidth().padding(panelInset), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(sectionGap)) {
                                     Glyph(if (row.account.id == Wallet.BANK) Mark.BANK else Mark.CASH, actionColor)
                                     Column(Modifier.weight(1f)) {
                                         Text(row.account.id.label, style = MaterialTheme.typography.titleMedium)
@@ -124,7 +129,7 @@ fun Accounts(ledger: Ledger, accounts: List<Balance>, smsTest: @Composable () ->
                                 }
                                 Hairline(Modifier.padding(horizontal = 16.dp))
                             }
-                            Action({ navigate("edit") }, Modifier.fillMaxWidth().padding(12.dp), mark = Mark.EDIT) {
+                            Action({ navigate("edit") }, Modifier.fillMaxWidth().padding(panelInset), mark = Mark.EDIT) {
                                 Text("Edit opening balances")
                             }
                         }
@@ -222,8 +227,8 @@ private fun TransferForm(rows: List<Balance>, saving: Boolean, save: (Wallet, Wa
     val to = if (from == Wallet.BANK) Wallet.CASH else Wallet.BANK
     var amount by rememberSaveable { mutableStateOf("") }
     Text("Record a withdrawal or deposit you already made. This only updates your tracker.")
-    GlassPanel(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    GlassPanel(Modifier.fillMaxWidth(), shape = controlPanelShape) {
+        Column(Modifier.padding(panelInset), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
             listOf("From" to from, "To" to to).forEach { (label, wallet) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -243,7 +248,7 @@ private fun TransferForm(rows: List<Balance>, saving: Boolean, save: (Wallet, Wa
 
 @Composable
 private fun SettingsRow(title: String, action: () -> Unit) {
-    Row(Modifier.fillMaxWidth().touch(action = action).padding(horizontal = 16.dp, vertical = 16.dp),
+    Row(Modifier.fillMaxWidth().touch(action = action).padding(panelInset),
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         Glyph(Mark.NEXT, muted, 16.dp)

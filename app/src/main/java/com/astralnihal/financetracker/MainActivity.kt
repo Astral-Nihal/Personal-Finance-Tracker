@@ -13,13 +13,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 
@@ -76,15 +73,15 @@ private fun SmsTest(context: Context) {
         }
     }
     Column(
-        Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(panelInset)
     ) {
         Text("FINANCE TRACKER", color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelLarge)
         Text("Test SMS reception", style = MaterialTheme.typography.headlineLarge)
         Text("Allow incoming SMS, then keep this screen open and have someone send a regular text within five minutes. Any SMS works. No bank payment is needed.")
         GlassPanel(Modifier.fillMaxWidth()) {
-            Text(state.message, Modifier.padding(20.dp), style = MaterialTheme.typography.titleMedium)
+            Text(state.message, Modifier.padding(panelInset), style = MaterialTheme.typography.titleMedium)
         }
         PrimaryButton(
             onClick = {

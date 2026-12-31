@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -84,8 +83,6 @@ internal val expenseText: Color @Composable get() = LocalAppearance.current.expe
 internal val ink: Color @Composable get() = MaterialTheme.colorScheme.onSurface
 internal val muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 internal val actionColor: Color @Composable get() = MaterialTheme.colorScheme.primary
-internal val glassShape = RoundedCornerShape(24.dp)
-internal val fieldShape = RoundedCornerShape(17.dp)
 internal fun onFill(fill: Color) = if (fill.luminance() > .179f) Color.Black else Color.White
 
 @Composable
@@ -189,9 +186,9 @@ internal fun Modifier.glass(shape: Shape = glassShape, tint: Color = Color.Trans
 
 @Composable
 internal fun GlassPanel(modifier: Modifier = Modifier, tint: Color = Color.Transparent,
-                        hero: Boolean = false, content: @Composable () -> Unit) {
+                        hero: Boolean = false, shape: Shape = glassShape, content: @Composable () -> Unit) {
     val surface = if (hero) actionColor.copy(alpha = .09f) else MaterialTheme.colorScheme.surface.copy(alpha = .84f)
-    Box(modifier.clip(glassShape).background(surface).background(tint)) { content() }
+    Box(modifier.clip(shape).background(surface).background(tint)) { content() }
 }
 
 @Composable

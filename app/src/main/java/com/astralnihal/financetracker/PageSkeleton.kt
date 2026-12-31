@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun PageSkeleton(page: Skeleton, yearly: Boolean = false, hasPayments: Boolean = false) {
-    SkeletonCanvas(Modifier.fillMaxSize().safeDrawingPadding().padding(pageInset)) {
+    SkeletonCanvas(Modifier.fillMaxSize().safeDrawingPadding().padding(pagePadding())) {
         when (page) {
             Skeleton.Home -> home()
             Skeleton.History -> history()
@@ -90,7 +90,7 @@ private class Outline(
         repeat(2) { i ->
             val x = i * (card + 12)
             val tint = if (i == 0) primary else secondary
-            block(x, 90f, card, 144f, tint, 23f)
+            block(x, 90f, card, 144f, tint, 24f)
             block(x + 16, 106f, 25f, 25f, line, 8f)
             block(x + 16, 171f, card * .42f, 11f)
             block(x + 16, 193f, card * .66f, 20f, strong)
@@ -138,8 +138,8 @@ private class Outline(
 
     private fun segments(count: Int, selected: Int = 0) {
         val slot = (w - 8) / count
-        block(0f, 60f, w, 48f, panel, 18f)
-        block(4 + slot * selected, 64f, slot, 40f, line, 16f)
+        block(0f, 60f, w, 48f, panel, 16f)
+        block(4 + slot * selected, 64f, slot, 40f, line, 12f)
         repeat(count) { block(4 + slot * (it + .22f), 78f, slot * .56f, 12f) }
     }
 
@@ -182,14 +182,14 @@ private class Outline(
 
     fun review(hasPayments: Boolean) {
         title(.30f)
-        block(0f, 62f, w, 152f, panel, 24f)
+        block(0f, 60f, w, 156f, panel, 32f)
         block(16f, 81f, w * .49f, 19f, strong)
         block(16f, 119f, w * .77f, 13f)
         actions(150f)
         block(0f, 232f, w * .57f, 20f, strong)
         block(0f, 265f, w * .70f, 12f)
         if (!hasPayments) return
-        block(0f, 310f, w, 244f, panel, 24f)
+        block(0f, 310f, w, 244f, panel, 32f)
         block(16f, 328f, w * .28f, 11f)
         block(16f, 353f, w * .48f, 16f, strong)
         block(16f, 387f, w * .39f, 24f, strong)
@@ -201,7 +201,7 @@ private class Outline(
     fun accounts() {
         title(.41f)
         block(0f, 68f, w * .51f, 14f)
-        block(0f, 102f, w, 216f, panel, 24f)
+        block(0f, 102f, w, 224f, panel, 32f)
         repeat(2) { i ->
             val y = 102f + i * 72
             block(16f, y + 24, 24f, 24f, line, 7f)
@@ -210,17 +210,17 @@ private class Outline(
             block(w - 94, y + 27, 78f, 17f, strong)
             block(16f, y + 71, w - 32, 1f)
         }
-        block(12f, 258f, w - 24, 48f, line, 15f)
-        block(0f, 334f, w, 54f, strong, 17f)
-        block(0f, 404f, w, 48f, panel, 17f)
-        block(16f, 419f, w * .42f, 16f)
-        repeat(3) { block(w - 78 + 21f * it, 418f, 20f, 20f, if (it == 1) primary else line) }
-        block(0f, 468f, w, 112f, panel, 24f)
+        block(16f, 262f, w - 32, 48f, line, 16f)
+        block(0f, 342f, w, 54f, strong, 17f)
+        block(0f, 412f, w, 48f, panel, 17f)
+        block(16f, 427f, w * .42f, 16f)
+        repeat(3) { block(w - 78 + 21f * it, 426f, 20f, 20f, if (it == 1) primary else line) }
+        block(0f, 476f, w, 112f, panel, 24f)
         repeat(2) { i ->
-            block(16f, 489f + i * 56, w * (.45f - i * .08f), 14f)
-            block(w - 32, 489f + i * 56, 14f, 14f)
+            block(16f, 497f + i * 56, w * (.45f - i * .08f), 14f)
+            block(w - 32, 497f + i * 56, 14f, 14f)
         }
-        block(16f, 524f, w - 32, 1f)
-        block(0f, 596f, w, 48f, line, 15f)
+        block(16f, 532f, w - 32, 1f)
+        block(0f, 604f, w, 48f, line, 15f)
     }
 }

@@ -179,9 +179,11 @@ internal fun SliderTabs(labels: List<String>, selected: Int, change: (Int) -> Un
             }
         }
     }
-    val shape = RoundedCornerShape(if (dock) 30.dp else 18.dp)
+    val radius = if (dock) 30.dp else fieldRadius
+    val shape = RoundedCornerShape(radius)
+    val pill = RoundedCornerShape(radius - selectionInset)
     val selectedColor = if (night) Color.White.copy(alpha = .16f) else Color.White.copy(alpha = .96f)
-    Box(Modifier.fillMaxWidth().glass(shape, if (dock) Color.Transparent else ink.copy(alpha = .075f)).padding(4.dp)) {
+    Box(Modifier.fillMaxWidth().glass(shape, if (dock) Color.Transparent else ink.copy(alpha = .075f)).padding(selectionInset)) {
         Box(Modifier.matchParentSize()) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(1f / labels.size)
                 .graphicsLayer {
@@ -193,7 +195,7 @@ internal fun SliderTabs(labels: List<String>, selected: Int, change: (Int) -> Un
                     scaleX = 1f + stretch
                     scaleY = 1f - stretch * .30f
                 }
-                .background(selectedColor, shape).border(.8.dp, Color.White.copy(alpha = .32f), shape))
+                .background(selectedColor, pill).border(.8.dp, Color.White.copy(alpha = .32f), pill))
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { i, label ->
@@ -299,7 +301,7 @@ internal fun Modifier.swipeTabs(tab: Int, last: Int, enabled: Boolean, navigate:
                     kotlin.math.abs(speed) >= 700.dp.toPx() && speed * distance > 0f
                 val next = destination()
                 if ((far || flick) && next in 0..last) {
-                    if (motion) offset = if (distance < 0f) size.width * .16f else -size.width * .16f
+                    offset = 0f // The same arrival spring handles both taps and swipes.
                     change(next)
                 }
                 settle()

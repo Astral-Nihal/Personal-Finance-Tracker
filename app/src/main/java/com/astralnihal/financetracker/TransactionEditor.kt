@@ -72,7 +72,6 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
             }
         }
     }
-    BackHandler { if (!busy) close() }
     val value = paise(amount)
     val firstDay = Instant.ofEpochMilli(opening).atZone(india).toLocalDate()
     val valid = value != null && value > 0 && category != null && date in firstDay..today()
@@ -197,16 +196,17 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
 @Composable
 private fun EditorFrame(popup: Boolean, busy: Boolean, close: () -> Unit, form: @Composable ColumnScope.() -> Unit) {
     val motion = LocalMotion.current
-    val spacing = Arrangement.spacedBy(12.dp)
+    val spacing = Arrangement.spacedBy(sectionGap)
     if (popup) {
         Dialog(onDismissRequest = { if (!busy) close() },
             properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            val back = rememberBackPreview(true, busy, close)
             val scale = remember(motion) { Animatable(if (motion) .94f else 1f) }
             LaunchedEffect(scale) { if (motion) scale.animateTo(1f, Motion.settle) }
             val maxHeight = LocalConfiguration.current.screenHeightDp.dp * .86f
             Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(.93f).heightIn(max = maxHeight)
-                .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-                .clip(glassShape).background(MaterialTheme.colorScheme.surface)
+                .backTransform(back).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+                .clip(modalShape).background(MaterialTheme.colorScheme.surface)
                 .verticalScroll(rememberScrollState()).padding(pageInset),
                 verticalArrangement = spacing, content = form)
         }
@@ -214,18 +214,22 @@ private fun EditorFrame(popup: Boolean, busy: Boolean, close: () -> Unit, form: 
     }
 
     val scope = rememberCoroutineScope()
+    val back = rememberBackPreview(true, busy, close)
     val threshold = with(LocalDensity.current) { 110.dp.toPx() }
     var drag by remember { mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // Keep the hit target fixed while translating the sheet underneath the finger.
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().graphicsLayer { translationY = drag }
-            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-            .navigationBarsPadding().imePadding()) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+                translationY = drag + size.height * .36f * back.progress
+                scaleX = 1f - back.progress * .05f
+            }
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = fieldRadius + panelInset, topEnd = fieldRadius + panelInset))
+            .imePadding()) {
             Box(Modifier.align(Alignment.TopCenter).padding(top = 14.dp).size(40.dp, 5.dp)
                 .background(ink.copy(alpha = .21f), CircleShape))
-            Column(Modifier.fillMaxSize().rubberBand().padding(top = 42.dp).verticalScroll(rememberScrollState()).padding(horizontal = pageInset)
-            .padding(bottom = 24.dp),
+            Column(Modifier.fillMaxSize().rubberBand().padding(top = 42.dp).verticalScroll(rememberScrollState())
+                .navigationBarsPadding().padding(horizontal = pageInset).padding(bottom = pageInset),
             verticalArrangement = spacing, content = form)
         }
         fun settle() {

@@ -1,7 +1,6 @@
 package com.astralnihal.financetracker
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
@@ -98,10 +97,10 @@ fun DataFiles(ledger: Ledger, opening: Long?, back: () -> Unit) {
         }
     }
     val open = rememberLauncherForActivityResult(OpenDocument()) { input = it }
-    BackHandler { if (!busy) back() }
-    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent, snackbarHost = { Notice(snackbar) }) { inset ->
-        Column(Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset).verticalScroll(rememberScrollState())
-            .padding(pageInset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val backPreview = rememberBackPreview(true, busy, back)
+    Scaffold(modifier = Modifier.backTransform(backPreview), containerColor = androidx.compose.ui.graphics.Color.Transparent, snackbarHost = { Notice(snackbar) }) { inset ->
+        Column(Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset).imePadding().verticalScroll(rememberScrollState())
+            .padding(pagePadding()), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
             FormHeader(if (opening == null) "Restore backup" else "Export and backup") {
                 Action(back, enabled = !busy, mark = Mark.PREV) { Text("Back") }
             }

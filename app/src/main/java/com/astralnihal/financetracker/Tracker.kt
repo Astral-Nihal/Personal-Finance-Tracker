@@ -1,6 +1,7 @@
 package com.astralnihal.financetracker
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clip
@@ -58,12 +58,26 @@ private fun Filter.accepts(category: Category) = !category.excludeFromTotals && 
 
 internal val LocalTabActive = compositionLocalOf { true }
 
-// Keep a visited tab's composition, but never measure, place or expose the
-// inactive child. A transparent layer alone would still accept input.
+// Only Home can be placed behind the active page during predictive Back.
+// Keep its controls out of the accessibility tree until the gesture commits.
 @Composable
-private fun TabSlot(active: Boolean, page: Skeleton, content: @Composable () -> Unit) {
+private fun TabSlot(active: Boolean, page: Skeleton, back: BackPreview, content: @Composable () -> Unit) {
+    val preview = !active && page == Skeleton.Home && back.visible
+    val layer = when {
+        preview -> Modifier.clearAndSetSemantics {}.drawWithContent {
+            val reveal = size.width * back.progress * .42f
+            val left = if (back.edge > 0) 0f else size.width - reveal
+            clipRect(left = left, right = left + reveal) { this@drawWithContent.drawContent() }
+        }
+        !active -> Modifier.clearAndSetSemantics {}
+        back.visible -> Modifier.graphicsLayer {
+            translationX = back.edge * size.width * back.progress * .42f
+            scaleY = 1f - .05f * back.progress
+        }
+        else -> Modifier
+    }
     Layout(
-        modifier = if (active) Modifier else Modifier.clearAndSetSemantics {},
+        modifier = layer,
         content = {
             CompositionLocalProvider(LocalTabActive provides active) {
                 Box(Modifier.fillMaxSize().rubberBand()) {
@@ -73,7 +87,7 @@ private fun TabSlot(active: Boolean, page: Skeleton, content: @Composable () -> 
             }
         }
     ) { children, constraints ->
-        if (!active) layout(0, 0) {}
+        if (!active && !preview) layout(0, 0) {}
         else {
             val child = children.single().measure(constraints)
             layout(child.width, child.height) { child.place(0, 0) }
@@ -111,10 +125,12 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     val page = rememberSaveable { mutableStateOf("accounts") }
     var historyReset by rememberSaveable { mutableIntStateOf(0) }
     var reportReset by rememberSaveable { mutableIntStateOf(0) }
+    var arrival by remember { mutableIntStateOf(0) }
     fun navigate(destination: Int) {
         if (tab == destination) return
         focus.clearFocus(force = true)
         visited = visited or (1 shl destination)
+        arrival = destination.compareTo(tab)
         tab = destination
     }
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -131,14 +147,18 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     val popupId = editing?.takeIf { it != 0L }
     val sheet = editing == 0L || reviewing != null
     val presenting = popupId != null || sheet
-    BackHandler(tab != 0 && !presenting) { navigate(0) }
+    val back = rememberBackPreview(tab != 0 && !presenting) { navigate(0) }
     val motion = LocalMotion.current
     var requestedWallet by rememberSaveable { mutableStateOf<Wallet?>(null) }
     val depth by animateFloatAsState(if (!sheet || !motion) 1f else .955f, spring(.9f, 420f), label = "Sheet depth")
     val base = if (!presenting) Modifier else Modifier.clearAndSetSemantics {}
-    Scaffold(modifier = base.graphicsLayer { scaleX = depth; scaleY = depth },
+    Scaffold(modifier = base.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+        .imePadding().graphicsLayer { scaleX = depth; scaleY = depth },
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
         containerColor = Color.Transparent, bottomBar = {
-        Row(Modifier.navigationBarsPadding().padding(horizontal = pageInset, vertical = 9.dp).fillMaxWidth(),
+        Row(Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(horizontal = pageInset, vertical = controlGap).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 SliderTabs(listOf("Home", "History", "Reports", "Review", "Accounts"), tab, { navigate(it) },
@@ -146,40 +166,47 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
             }
             // Keep the same hit targets and layout throughout a tab change.
             val fill = if (night) palette.accent else palette.dark
-            Box(Modifier.padding(start = 10.dp).size(60.dp).semantics { contentDescription = "Add transaction" }
+            Box(Modifier.padding(start = sectionGap).size(60.dp).semantics { contentDescription = "Add transaction" }
                     .touch { editing = 0L }.shadow(7.dp, CircleShape).background(fill),
                     contentAlignment = Alignment.Center) { Glyph(Mark.PLUS, onFill(fill), 29.dp) }
         }
     }) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)
-            .swipeTabs(tab, Skeleton.entries.lastIndex, enabled = !presenting, navigate = ::navigate)) {
-            for (section in 0..4) {
-                val active = tab == section
-                if (visited and (1 shl section) == 0) continue
-                // Screens with permission launchers, file operations or live
-                // collectors must still be disposed when the user leaves.
-                if (!active && (section == 3 || (section == 4 && page.value != "accounts"))) continue
-                key(section) {
-                    TabSlot(active, Skeleton.entries[section]) {
-                        states.SaveableStateProvider(section) {
-                            when (section) {
-                                4 -> Accounts(ledger, accounts, smsTest, page)
-                                3 -> ReviewScreen(ledger, accounts.first { it.account.id == Wallet.BANK }.account,
-                                    pending, history.entries) { reviewing = it }
-                                2 -> key(reportReset) {
-                                    Reports(reports, day, openingAt) { editing = it }
-                                }
-                                else -> key(if (section == 1) historyReset else 0) {
-                                    Feed(section == 0, accounts, history, names, day,
-                                        if (section == 1) requestedWallet else null,
-                                        { reportReset++; navigate(2) },
-                                        { requestedWallet = null },
-                                        { wallet -> historyReset++; requestedWallet = wallet; navigate(1) }
-                                    ) { editing = it }
+        PageViewport(insets) {
+            Box(Modifier.fillMaxSize()
+                .swipeTabs(tab, Skeleton.entries.lastIndex, enabled = !presenting && !back.visible, navigate = ::navigate)
+                .arrive(tab, arrival)) {
+                for (section in 0..4) {
+                    val active = tab == section
+                    if (visited and (1 shl section) == 0 && !(section == 0 && back.visible)) continue
+                    // Screens with permission launchers, file operations or live
+                    // collectors must still be disposed when the user leaves.
+                    if (!active && (section == 3 || (section == 4 && page.value != "accounts"))) continue
+                    key(section) {
+                        TabSlot(active, Skeleton.entries[section], back) {
+                            states.SaveableStateProvider(section) {
+                                when (section) {
+                                    4 -> Accounts(ledger, accounts, smsTest, page)
+                                    3 -> ReviewScreen(ledger, accounts.first { it.account.id == Wallet.BANK }.account,
+                                        pending, history.entries) { reviewing = it }
+                                    2 -> key(reportReset) {
+                                        Reports(reports, day, openingAt) { editing = it }
+                                    }
+                                    else -> key(if (section == 1) historyReset else 0) {
+                                        Feed(section == 0, accounts, history, names, day,
+                                            if (section == 1) requestedWallet else null,
+                                            { reportReset++; navigate(2) },
+                                            { requestedWallet = null },
+                                            { wallet -> historyReset++; requestedWallet = wallet; navigate(1) }
+                                        ) { editing = it }
+                                    }
                                 }
                             }
                         }
                     }
+                }
+                if (back.visible) {
+                    // A second finger must not activate the destination during preview.
+                    Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
                 }
             }
         }
@@ -195,8 +222,8 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
         else TransactionEditor(ledger, original, names.values.toList(), openingAt,
             onSuccess = { confirmation = it }) { editing = null }
     }
-    AnimatedVisibility(sheet, enter = if (motion) fadeIn(tween(150)) else EnterTransition.None,
-        exit = if (motion) fadeOut(tween(230)) else ExitTransition.None) {
+    AnimatedVisibility(sheet, enter = if (motion) fadeIn(Motion.focus(true)) else EnterTransition.None,
+        exit = if (motion) fadeOut(Motion.focus(true)) else ExitTransition.None) {
         val token = remember { reviewing }
         val draft = remember { pending.find { it.token == token } }
         if (token != null && draft == null) {
@@ -206,8 +233,9 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
                 .pointerInput(Unit) { detectTapGestures { } }) {
                 Box(Modifier.animateEnterExit(
                     enter = if (motion) slideInVertically(spring(.94f, 460f)) { it } else EnterTransition.None,
-                    exit = if (motion) slideOutVertically(tween(230)) { it } else ExitTransition.None
-                ).statusBarsPadding().padding(top = 16.dp).fillMaxSize()
+                    exit = if (motion) slideOutVertically(Motion.expand()) { it } else ExitTransition.None
+                ).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(top = panelInset).fillMaxSize()
                 ) {
                     TransactionEditor(ledger, null, names.values.toList(), openingAt, draft,
                         onSuccess = { confirmation = it }) {
@@ -219,7 +247,7 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
         }
     }
     confirmation?.let {
-        Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
             Confirmation(it)
         }
     }
@@ -254,8 +282,8 @@ private fun Feed(home: Boolean, accounts: List<Balance>, history: HistorySnapsho
         }
     }
     val months = history.months
-    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(pageInset),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(),
+        verticalArrangement = Arrangement.spacedBy(sectionGap)) {
         if (home) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -375,7 +403,7 @@ private fun HistorySearch(search: String, change: (String) -> Unit) {
 @Composable
 private fun Summary(accounts: List<Balance>, totals: Totals, day: LocalDate, view: (Wallet?) -> Unit, reports: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(sectionGap)) {
         accounts.forEach { row ->
             AccountPass(row, Modifier.weight(1f).fillMaxHeight()) { view(row.account.id) }
         }
@@ -389,7 +417,7 @@ private fun Summary(accounts: List<Balance>, totals: Totals, day: LocalDate, vie
     }
     Spacer(Modifier.height(8.dp))
     val (received, spent) = totals
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(sectionGap)) {
         listOf(Kind.EXPENSE, Kind.INCOME).forEach { kind ->
             val spending = kind == Kind.EXPENSE
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -415,7 +443,7 @@ internal fun AccountPass(row: Balance, modifier: Modifier = Modifier, open: (() 
     val p = palette
     val fill = if (bank) p.main else lerp(p.light, p.accent, .66f)
     val text = onFill(fill)
-    val shape = RoundedCornerShape(23.dp)
+    val shape = glassShape
     val touch = if (open == null) Modifier else Modifier.touch("See account history", open)
     Box(modifier.then(touch).heightIn(min = 144.dp).shadow(4.dp, shape, ambientColor = p.dark,
         spotColor = p.dark).background(Brush.linearGradient(listOf(fill, lerp(fill, if (bank) p.dark else p.light, .24f))))
@@ -440,7 +468,7 @@ internal fun AccountPass(row: Balance, modifier: Modifier = Modifier, open: (() 
             val tint = text.copy(alpha = if (text == Color.White) .26f else .18f)
             onDrawBehind { drawPath(lines, tint, style = stroke) }
         })
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(panelInset)) {
             Glyph(if (bank) Mark.BANK else Mark.CASH, text, 25.dp)
             Spacer(Modifier.height(31.dp))
             Text(row.account.id.label, style = MaterialTheme.typography.labelLarge, color = text)
@@ -467,7 +495,7 @@ internal fun TransactionRow(e: Entry, category: String, edit: () -> Unit) {
     }
     val tint = if (transfer) ink else if (expense) expenseText else incomeText
     Row(Modifier.fillMaxWidth().transactionPress(edit).padding(vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(sectionGap)) {
         Box(Modifier.size(46.dp).background(tint.copy(alpha = if (night) .24f else .14f), CircleShape),
             contentAlignment = Alignment.Center) { Glyph(mark) }
         Column(Modifier.weight(1f)) {
