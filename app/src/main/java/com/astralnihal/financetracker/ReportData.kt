@@ -2,6 +2,9 @@ package com.astralnihal.financetracker
 
 import java.math.BigInteger
 import java.math.RoundingMode
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
 
 internal data class Totals(val received: BigInteger, val spent: BigInteger) {
     val net get() = received - spent
@@ -36,16 +39,31 @@ private fun percentage(amount: BigInteger, total: BigInteger): String {
 internal class ReportYear(
     history: List<Entry>,
     categories: Map<String, Category>,
-    year: Int,
+    private val year: Int,
     openingAt: Long
 ) {
     private val expenses = categories.values.filter { it.type == Kind.EXPENSE && !it.excludeFromTotals }
+    private val opening = Instant.ofEpochMilli(openingAt).atZone(india).toLocalDate()
+    private val start = maxOf(openingAt, LocalDate.of(year, 1, 1).startMillis())
+    private val end = LocalDate.of(year + 1, 1, 1).startMillis()
     private val records = history.filter {
-        !it.needsReview && it.transferKey == null && it.timestamp >= openingAt &&
-            categories[it.categoryId]?.excludeFromTotals == false && it.day().year == year
+        !it.needsReview && it.transferKey == null && it.timestamp in start until end &&
+            categories[it.categoryId]?.excludeFromTotals == false
     }
     private val byMonth = records.groupBy { it.day().monthValue }
     private val trend = (1..12).map { byMonth[it].orEmpty().totals() }
+
+    fun daily(month: Int, through: LocalDate): List<Pair<LocalDate, Totals>> {
+        val period = YearMonth.of(year, month)
+        val first = maxOf(opening, period.atDay(1))
+        val last = minOf(through, period.atEndOfMonth())
+        if (first > last) return emptyList()
+        val rows = byMonth[month].orEmpty().groupBy { it.day() }
+        return (first.dayOfMonth..last.dayOfMonth).map {
+            val date = period.atDay(it)
+            date to rows[date].orEmpty().totals()
+        }
+    }
 
     fun report(month: Int?): ReportData {
         val rows = if (month == null) records else byMonth[month].orEmpty()

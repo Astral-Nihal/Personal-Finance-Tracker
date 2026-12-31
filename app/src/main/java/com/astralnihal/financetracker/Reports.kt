@@ -1,17 +1,19 @@
 package com.astralnihal.financetracker
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import ir.ehsannarmani.compose_charts.*
+import ir.ehsannarmani.compose_charts.models.*
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,7 +25,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.math.BigInteger
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -31,10 +32,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val monthTitle = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
-private val incomeColor = Color(0xFF14785F)
-private val expenseColor = Color(0xFFD36947)
-private val secondaryText = Color(0xFF526961)
-private val panel = RoundedCornerShape(22.dp)
+private val incomeColor: Color @Composable get() = if (night) androidx.compose.ui.graphics.lerp(palette.main, Color.White, .42f) else androidx.compose.ui.graphics.lerp(palette.main, palette.dark, .38f)
+private val expenseColor: Color @Composable get() = if (night) androidx.compose.ui.graphics.lerp(palette.accent, Color.White, .16f) else androidx.compose.ui.graphics.lerp(palette.accent, palette.dark, .24f)
+private val secondaryText: Color @Composable get() = muted
 
 @Composable
 internal fun Reports(history: List<Entry>, categories: Map<String, Category>, day: LocalDate,
@@ -50,21 +50,24 @@ internal fun Reports(history: List<Entry>, categories: Map<String, Category>, da
         ReportYear(history, categories, period.year, openingAt)
     }
     val report = remember(year, yearly, period) { year.report(if (yearly) null else period.monthValue) }
+    val spending = remember(report) { report.spending.filter { it.amount.signum() > 0 } }
     val selected = report.spending.find { it.category.id == detail }
+    val colors = listOf(expenseColor, incomeColor, lerp(palette.main, palette.accent, .45f),
+        palette.light, actionColor, palette.accent, palette.main, muted)
     val listState = rememberLazyListState()
     if (selected != null) {
         BackHandler { detail = null }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp),
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(pageInset),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                TextButton({ detail = null }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                Action({ detail = null }) {
+                    Glyph(Mark.PREV, actionColor, 16.dp)
                     Text("  Back to reports")
                 }
                 Heading(selected.category.name)
                 Text(title, color = secondaryText)
                 Spacer(Modifier.height(16.dp))
-                Text(money(selected.amount), style = MaterialTheme.typography.headlineMedium, color = green)
+                Text(money(selected.amount), style = MaterialTheme.typography.headlineMedium, color = ink)
                 Text("${selected.share} of spending", color = secondaryText)
                 if (selected.entries.isEmpty()) Text("No expenses in this category.")
             }
@@ -78,61 +81,56 @@ internal fun Reports(history: List<Entry>, categories: Map<String, Category>, da
     fun step(delta: Long) {
         selection = (if (yearly) period.plusYears(delta) else period.plusMonths(delta)).coerceIn(first, last)
     }
-    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(16.dp),
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(pageInset),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Heading("Reports")
-                if (period != last) TextButton({ selection = null }) { Text("Current") }
+                if (period != last) Action({ selection = null }) { Text("Current") } else Spacer(Modifier.height(48.dp))
             }
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp).background(Color(0xFFE3ECE7), CircleShape).padding(4.dp)) {
-                listOf("Monthly", "Yearly").forEachIndexed { index, label ->
-                    val active = yearly == (index == 1)
-                    Surface(onClick = { yearly = index == 1 }, modifier = Modifier.weight(1f),
-                        shape = CircleShape, color = if (active) Color.White else Color.Transparent) {
-                        Box(Modifier.height(40.dp), contentAlignment = Alignment.Center) {
-                            Text(label, color = green, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            Spacer(Modifier.height(12.dp))
+            SliderTabs(listOf("Monthly", "Yearly"), if (yearly) 1 else 0, { yearly = it == 1 })
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                IconButton({ step(-1) }, enabled = if (yearly) period.year > first.year else period > first) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous period")
+                Action({ step(-1) }, Modifier.semantics { contentDescription = "Previous period" }, enabled = if (yearly) period.year > first.year else period > first) {
+                    Glyph(Mark.PREV, actionColor)
                 }
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                IconButton({ step(1) }, enabled = if (yearly) period.year < last.year else period < last) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next period")
+                ChangingAmount(title, MaterialTheme.typography.titleMedium)
+                Action({ step(1) }, Modifier.semantics { contentDescription = "Next period" }, enabled = if (yearly) period.year < last.year else period < last) {
+                    Glyph(Mark.NEXT, actionColor)
                 }
             }
             TotalsCard(report.totals)
         }
         item {
-            Trend(report.trend, period.year, if (yearly) null else period.monthValue, first, last) {
+            if (!yearly) {
+                val days = remember(year, period, day) { year.daily(period.monthValue, day) }
+                key(period) { DailyFlow(days, incomeColor, expenseColor) }
+            } else Trend(report.trend, period.year, first, last) {
                 selection = it
                 yearly = false
             }
         }
         item {
-            Text("Spending by category", style = MaterialTheme.typography.titleLarge, color = green)
+            Text("Spending by category", Modifier.padding(top = 6.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge, color = ink)
             Text(if (report.totals.spent.signum() == 0) "No spending recorded for this period."
                 else "Tap a category to see its transactions.", color = secondaryText,
                 style = MaterialTheme.typography.bodySmall)
+            if (spending.size > 1) SpendingRing(report, colors) { detail = it }
         }
-        items(report.spending, key = { it.category.id }) { line ->
-            Surface(onClick = { detail = line.category.id }, shape = RoundedCornerShape(16.dp), color = Color.White) {
+        itemsIndexed(spending, key = { _, line -> line.category.id }) { index, line ->
+            val color = colors[index % colors.size]
+            GlassPanel((if (LocalMotion.current) Modifier.animateItem() else Modifier).touch { detail = line.category.id }) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).background(color, CircleShape))
+                        Spacer(Modifier.width(10.dp))
                         Text(line.category.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                         Text(line.share, color = secondaryText, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.width(12.dp))
-                        Text(money(line.amount), fontWeight = FontWeight.SemiBold, color = green)
+                        Text(money(line.amount), fontWeight = FontWeight.SemiBold, color = ink)
                     }
-                    LinearProgressIndicator(progress = { proportion(line.amount, report.totals.spent) },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                        color = expenseColor, trackColor = Color(0xFFF2EBE6), drawStopIndicator = {})
                 }
             }
         }
@@ -143,19 +141,19 @@ internal fun Reports(history: List<Entry>, categories: Map<String, Category>, da
 
 @Composable
 private fun TotalsCard(totals: Totals) {
-    Surface(shape = panel, color = green, contentColor = Color.White) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Net cash flow", color = Color(0xFFD9F4E7))
-            Text(money(totals.net), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = .25f))
-            Row {
+    GlassPanel(hero = true) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Net cash flow", style = MaterialTheme.typography.labelLarge)
+            ChangingAmount(money(totals.net), MaterialTheme.typography.headlineMedium)
+            Hairline(Modifier.padding(vertical = 6.dp), color = ink.copy(alpha = .13f))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("↙  Received", color = Color(0xFFA2EECB))
-                    Text(money(totals.received), style = MaterialTheme.typography.titleMedium)
+                    Text("Received", style = MaterialTheme.typography.labelLarge)
+                    ChangingAmount(money(totals.received), MaterialTheme.typography.titleMedium)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("↗  Spent", color = Color(0xFFFFC4AD))
-                    Text(money(totals.spent), style = MaterialTheme.typography.titleMedium)
+                    Text("Spent", style = MaterialTheme.typography.labelLarge)
+                    ChangingAmount(money(totals.spent), MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -163,15 +161,49 @@ private fun TotalsCard(totals: Totals) {
 }
 
 // Only convert to floating point at the point of drawing.
-private fun proportion(value: BigInteger, limit: BigInteger) =
-    if (limit.signum() == 0) 0f else (value.toDouble() / limit.toDouble()).toFloat()
+@Composable
+private fun SpendingRing(report: ReportData, colors: List<Color>, open: (String) -> Unit) {
+    val slices = report.spending.mapIndexedNotNull { i, line ->
+        if (line.amount.signum() == 0) null else Pie(line.category.id, line.amount.toDouble(), colors[i % colors.size])
+    }
+    if (slices.isEmpty()) return
+    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        key(slices) {
+            PieChart(Modifier.size(148.dp).maskedEntrance(), data = slices, style = Pie.Style.Stroke(17.dp),
+                onPieClick = { it.label?.let(open) })
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 108.dp)) {
+            Text("Spent", color = muted, style = MaterialTheme.typography.labelMedium)
+            Text(money(report.totals.spent), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
 
 @Composable
-private fun Trend(months: List<Totals>, year: Int, active: Int?, first: YearMonth, last: YearMonth,
+private fun Trend(months: List<Totals>, year: Int, first: YearMonth, last: YearMonth,
                   select: (YearMonth) -> Unit) {
-    val max = months.maxOf { maxOf(it.spent, it.received) }
-    Surface(shape = panel, color = Color.White) {
+    val start = if (first.year == year) first.monthValue - 1 else 0
+    val end = if (last.year == year) last.monthValue else 12
+    val tracked = months.subList(start, end)
+    val max = tracked.maxOf { maxOf(it.spent, it.received) }
+    GlassPanel() {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (tracked.size == 1) {
+                val date = YearMonth.of(year, start + 1)
+                val totals = tracked.single()
+                val title = date.format(monthTitle)
+                Column(Modifier.fillMaxWidth().touch { select(date) }.semantics {
+                    contentDescription = "$title, received ${money(totals.received)}, spent ${money(totals.spent)}"
+                }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Cash flow · $title", style = MaterialTheme.typography.titleMedium)
+                    if (max.signum() == 0) Text("No activity yet", color = muted)
+                    else {
+                        ComparisonBar("Received", totals.received.toDouble() / max.toDouble(), incomeColor)
+                        ComparisonBar("Spent", totals.spent.toDouble() / max.toDouble(), expenseColor)
+                    }
+                }
+                return@Column
+            }
             Text("Monthly trend · $year", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(9.dp).background(incomeColor, CircleShape))
@@ -182,36 +214,63 @@ private fun Trend(months: List<Totals>, year: Int, active: Int?, first: YearMont
             if (max.signum() > 0) Text("Peak  ${money(max)}", style = MaterialTheme.typography.labelSmall, color = secondaryText)
             Box {
                 Column(Modifier.fillMaxWidth().height(108.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                    repeat(4) { HorizontalDivider(color = Color(0xFFE4EBE7)) }
+                    repeat(4) { Hairline(color = ink.copy(alpha = .18f)) }
+                }
+                val received = incomeColor
+                val spent = expenseColor
+                val motion = LocalMotion.current
+                val series = remember(tracked, received, spent, motion) {
+                    fun line(name: String, color: Color, values: List<Double>) =
+                        Line(name, values, SolidColor(color), color.copy(alpha = .19f), color.copy(alpha = 0f),
+                            strokeAnimationSpec = tween(if (motion) 340 else 0),
+                            gradientAnimationSpec = tween(if (motion) 300 else 0), gradientAnimationDelay = 0)
+                    listOf(line("Received", received, tracked.map { it.received.toDouble() }),
+                        line("Spent", spent, tracked.map { it.spent.toDouble() }))
+                }
+                if (max.signum() > 0) BoxWithConstraints(Modifier.fillMaxWidth().height(108.dp)) {
+                    // Match each data point with the center of its month hit target.
+                    LineChart(Modifier.fillMaxSize().padding(horizontal = maxWidth / (2 * tracked.size), vertical = 3.dp),
+                        data = series, animationDelay = 0, curvedEdges = false,
+                        labelHelperProperties = LabelHelperProperties(enabled = false),
+                        gridProperties = GridProperties(enabled = false),
+                        dividerProperties = DividerProperties(enabled = false),
+                        indicatorProperties = HorizontalIndicatorProperties(enabled = false),
+                        popupProperties = PopupProperties(enabled = false))
                 }
                 Row(Modifier.fillMaxWidth()) {
-                    months.forEachIndexed { index, totals ->
-                        val date = YearMonth.of(year, index + 1)
-                        val enabled = date in first..last
-                        val current = date.monthValue == active
+                    tracked.forEachIndexed { index, totals ->
+                        val date = YearMonth.of(year, start + index + 1)
                         val name = date.format(monthTitle)
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(6.dp))
-                            .background(if (current) Color(0xFFDFF2EA) else Color.Transparent)
-                            .clickable(enabled = enabled) { select(date) }
-                            .semantics { contentDescription = if (enabled)
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                            .touch { select(date) }
+                            .semantics { contentDescription =
                                 "$name, received ${money(totals.received)}, spent ${money(totals.spent)}"
-                                else "$name, outside tracking period" },
+                            },
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Row(Modifier.height(108.dp).fillMaxWidth(.72f), horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.Bottom) {
-                                listOf(totals.received to incomeColor, totals.spent to expenseColor).forEach { (amount, color) ->
-                                    val height = if (amount.signum() == 0) 0.dp else (108.dp * proportion(amount, max)).coerceAtLeast(2.dp)
-                                    Box(Modifier.weight(1f).height(height).background(color, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
-                                }
-                            }
-                            Text(name.take(1), Modifier.padding(vertical = 5.dp),
+                            Spacer(Modifier.height(108.dp))
+                            Text(name.take(if (tracked.size <= 7) 3 else 1), Modifier.padding(vertical = 5.dp),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (enabled) green else Color(0xFFABBAB2))
+                                color = ink)
                         }
                     }
                 }
             }
             Text("Tap a month to open its report.", style = MaterialTheme.typography.bodySmall, color = secondaryText)
         }
+    }
+}
+
+@Composable
+internal fun ComparisonBar(label: String, fraction: Double, color: Color, amount: String? = null) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    val width by animateFloatAsState(if (visible) fraction.toFloat() else 0f,
+        if (LocalMotion.current) tween(310) else snap(), label = label)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(80.dp), style = MaterialTheme.typography.labelMedium)
+        Box(Modifier.weight(1f).height(14.dp).background(ink.copy(alpha = .06f), CircleShape)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(width).background(color, CircleShape))
+        }
+        if (amount != null) Text(amount, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge)
     }
 }

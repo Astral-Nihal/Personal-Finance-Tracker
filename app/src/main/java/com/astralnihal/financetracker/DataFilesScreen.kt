@@ -99,13 +99,14 @@ fun DataFiles(ledger: Ledger, opening: Long?, back: () -> Unit) {
     }
     val open = rememberLauncherForActivityResult(OpenDocument()) { input = it }
     BackHandler { if (!busy) back() }
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inset ->
+    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent, snackbarHost = { Notice(snackbar) }) { inset ->
         Column(Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset).verticalScroll(rememberScrollState())
-            .padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(back, enabled = !busy) { Text("‹  Back") }
-            Heading(if (opening == null) "Restore backup" else "Export and backup")
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (message.isNotBlank()) Text(message, color = green)
+            .padding(pageInset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FormHeader(if (opening == null) "Restore backup" else "Export and backup") {
+                Action(back, enabled = !busy, mark = Mark.PREV) { Text("Back") }
+            }
+            if (busy) ActivityStrip(Modifier.fillMaxWidth())
+            if (message.isNotBlank()) Text(message, color = ink)
             if (opening != null) {
                 Text("CSV spreadsheet", style = MaterialTheme.typography.titleLarge)
                 Text("Includes confirmed transactions and both sides of transfers. CSV files are unencrypted. Choose a private location on your phone.")
@@ -113,7 +114,7 @@ fun DataFiles(ledger: Ledger, opening: Long?, back: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ExportRange.entries.forEach { choice ->
-                        FilterChip(range == choice, { range = choice }, enabled = !busy,
+                        ChoiceChip(range == choice, { range = choice }, enabled = !busy, modifier = Modifier.weight(1f),
                             label = { Text(when (choice) {
                                 ExportRange.MONTH -> "Month"
                                 ExportRange.YEAR -> "Year"
@@ -122,19 +123,16 @@ fun DataFiles(ledger: Ledger, opening: Long?, back: () -> Unit) {
                     }
                 }
                 if (range != ExportRange.ALL && !busy) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MenuChoice(period.year.toString(), (last.year downTo first.year).toList(), { it.toString() }) {
-                            period = period.withYear(it).coerceIn(first, last)
-                        }
-                        if (range == ExportRange.MONTH) {
-                            fun label(m: Month) = m.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
-                            MenuChoice(label(period.month), Month.entries.filter {
-                                YearMonth.of(period.year, it) in first..last
-                            }, ::label) { period = YearMonth.of(period.year, it) }
-                        }
-                    }
+                    val years = MenuChoice(period.year.toString(), (last.year downTo first.year).toList(),
+                        period.year, { it.toString() }) { period = period.withYear(it).coerceIn(first, last) }
+                    if (range == ExportRange.MONTH) {
+                        fun label(m: Month) = m.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                        InlineMenus(years, MenuChoice(label(period.month), Month.entries.filter {
+                            YearMonth.of(period.year, it) in first..last
+                        }, period.month, ::label) { period = YearMonth.of(period.year, it) })
+                    } else InlineMenus(years)
                 }
-                Button({
+                PrimaryButton({
                     val suffix = when (range) {
                         ExportRange.ALL -> "all"
                         ExportRange.YEAR -> period.year.toString()
@@ -142,13 +140,13 @@ fun DataFiles(ledger: Ledger, opening: Long?, back: () -> Unit) {
                     }
                     csv.launch("transactions-$suffix.csv")
                 }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Export CSV") }
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Hairline(Modifier.padding(vertical = 6.dp))
                 Text("Encrypted backup", style = MaterialTheme.typography.titleLarge)
                 Text("Save balances, categories, entries, pending reviews, SMS settings and duplicate keys. Keep the password safe. It cannot be recovered.")
-                Button({ create = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Create backup") }
+                PrimaryButton({ create = true }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Create backup") }
             }
             Text("Choose a .pft file to preview it before replacing your data. CSV files cannot be restored.")
-            OutlinedButton({ open.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) {
+            GlassButton({ open.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) {
                 Text("Choose backup")
             }
         }
@@ -178,20 +176,20 @@ fun DataFiles(ledger: Ledger, opening: Long?, back: () -> Unit) {
         val data = candidate.backup.data
         val time = Instant.ofEpochMilli(candidate.backup.createdAt).atZone(india)
             .format(DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH))
-        AlertDialog(onDismissRequest = { preview = null }, title = { Text("Replace all tracker data?") },
+        Prompt(onDismissRequest = { preview = null }, title = { Text("Replace all tracker data?") },
             text = {
                 Text("Backup from $time IST\n${data.entries.size} ledger entries · ${data.pending.size} pending reviews\nSMS import setting · ${if (data.settings?.enabled == true) "On" else "Off"}\n\nThis replaces your current balances, transactions, reviews and SMS settings. Changes since the backup will be lost. This cannot be undone.")
             },
             confirmButton = {
-                TextButton({
+                HoldToConfirm("replace") {
                     preview = null
                     task("Restore failed. Your current records were preserved.") {
                         ledger.restore(data, candidate.previous)
                         "Backup restored. Check SMS permissions in Review."
                     }
-                }) { Text("Replace data", color = MaterialTheme.colorScheme.error) }
+                }
             },
-            dismissButton = { TextButton({ preview = null }) { Text("Cancel") } })
+            dismissButton = { CancelAction({ preview = null }) })
     }
 }
 
@@ -200,20 +198,20 @@ private fun PasswordPrompt(create: Boolean, dismiss: () -> Unit, submit: (CharAr
     var password by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf("") }
     val options = KeyboardOptions(keyboardType = KeyboardType.Password)
-    AlertDialog(onDismissRequest = dismiss, title = { Text(if (create) "Set backup password" else "Unlock backup") },
+    Prompt(onDismissRequest = dismiss, title = { Text(if (create) "Set backup password" else "Unlock backup") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (create) Text("Use a unique passphrase of at least 12 characters.")
-                OutlinedTextField(password, { password = it }, label = { Text("Password") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = options)
-                if (create) OutlinedTextField(repeat, { repeat = it }, label = { Text("Repeat password") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = options,
+                SoftField(password, { password = it }, label = { Text("Password") },
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = options)
+                if (create) SoftField(repeat, { repeat = it }, label = { Text("Repeat password") },
+                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = options,
                     isError = repeat.isNotEmpty() && repeat != password)
             }
         }, confirmButton = {
-            TextButton({ submit(password.toCharArray()) },
+            Action({ submit(password.toCharArray()) },
                 enabled = password.isNotBlank() && (!create || (password.length >= 12 && password == repeat))) {
                 Text(if (create) "Choose location" else "Preview")
             }
-        }, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
+        }, dismissButton = { CancelAction(dismiss) })
 }

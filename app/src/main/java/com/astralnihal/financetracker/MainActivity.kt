@@ -19,7 +19,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
@@ -37,14 +36,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(
-                primary = green, secondaryContainer = Color(0xFFCBECDD),
-                onSecondaryContainer = green, surface = Color.White,
-                surfaceContainer = Color.White, outline = Color(0xFF71857C)
-            )) {
-                Surface(Modifier.fillMaxSize()) {
+            TrackerTheme {
+                Box(Modifier.fillMaxSize()) {
                     val ledger = remember { FinanceDb.open(applicationContext).ledger() }
-                    Tracker(ledger) { SmsTest(this) }
+                    Tracker(ledger) { SmsTest(this@MainActivity) }
                 }
             }
         }
@@ -88,10 +83,10 @@ private fun SmsTest(context: Context) {
             style = MaterialTheme.typography.labelLarge)
         Text("Test SMS reception", style = MaterialTheme.typography.headlineLarge)
         Text("Allow incoming SMS, then keep this screen open and have someone send a regular text within five minutes. Any SMS works. No bank payment is needed.")
-        Card(Modifier.fillMaxWidth()) {
+        GlassPanel(Modifier.fillMaxWidth()) {
             Text(state.message, Modifier.padding(20.dp), style = MaterialTheme.typography.titleMedium)
         }
-        Button(
+        PrimaryButton(
             onClick = {
                 if (waiting) state = TestState.Ready else permission.launch(RECEIVE_SMS)
             },

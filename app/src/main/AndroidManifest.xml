@@ -4,7 +4,8 @@
     <application
         android:allowBackup="false"
         android:label="Finance Tracker"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:icon="@mipmap/tracker"
+        android:theme="@style/LaunchDeepCobalt">
         <receiver android:name=".BankReceiver" android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter>

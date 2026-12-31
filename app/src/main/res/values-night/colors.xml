@@ -1,0 +1,10 @@
+<resources>
+    <color name="launch_desert_clay">@color/launch_desert_clay_dark</color>
+    <color name="launch_electric_orchid">@color/launch_electric_orchid_dark</color>
+    <color name="launch_coastal_mist">@color/launch_coastal_mist_dark</color>
+    <color name="launch_copper_kiln">@color/launch_copper_kiln_dark</color>
+    <color name="launch_deep_cobalt">@color/launch_deep_cobalt_dark</color>
+    <color name="launch_mint_sorbet">@color/launch_mint_sorbet_dark</color>
+    <color name="launch_blaze_sunset">@color/launch_blaze_sunset_dark</color>
+    <color name="launch_emerald_grove">@color/launch_emerald_grove_dark</color>
+</resources>

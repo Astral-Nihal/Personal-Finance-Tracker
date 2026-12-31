@@ -1,0 +1,130 @@
+<resources>
+    <!-- Stable style names are persisted by Android. System mode resolves via values-night. -->
+    <color name="launch_desert_clay_light">#FAF7F5</color>
+    <color name="launch_desert_clay_dark">#150A03</color>
+    <color name="launch_desert_clay">@color/launch_desert_clay_light</color>
+    <style name="LaunchDesertClay" parent="TrackerWindow">
+        <item name="android:colorPrimary">#D48948</item>
+        <item name="android:colorPrimaryDark">#51341C</item>
+        <item name="android:colorAccent">#6E52F2</item>
+        <item name="android:colorBackground">@color/launch_desert_clay</item>
+    </style>
+    <style name="LaunchDesertClay.Light">
+        <item name="android:colorBackground">@color/launch_desert_clay_light</item>
+    </style>
+    <style name="LaunchDesertClay.Dark">
+        <item name="android:colorBackground">@color/launch_desert_clay_dark</item>
+    </style>
+
+    <color name="launch_electric_orchid_light">#F7F5FA</color>
+    <color name="launch_electric_orchid_dark">#0D0419</color>
+    <color name="launch_electric_orchid">@color/launch_electric_orchid_light</color>
+    <style name="LaunchElectricOrchid" parent="TrackerWindow">
+        <item name="android:colorPrimary">#9C52F2</item>
+        <item name="android:colorPrimaryDark">#3C1F5C</item>
+        <item name="android:colorAccent">#52F26D</item>
+        <item name="android:colorBackground">@color/launch_electric_orchid</item>
+    </style>
+    <style name="LaunchElectricOrchid.Light">
+        <item name="android:colorBackground">@color/launch_electric_orchid_light</item>
+    </style>
+    <style name="LaunchElectricOrchid.Dark">
+        <item name="android:colorBackground">@color/launch_electric_orchid_dark</item>
+    </style>
+
+    <color name="launch_coastal_mist_light">#F6FAFA</color>
+    <color name="launch_coastal_mist_dark">#061112</color>
+    <color name="launch_coastal_mist">@color/launch_coastal_mist_light</color>
+    <style name="LaunchCoastalMist" parent="TrackerWindow">
+        <item name="android:colorPrimary">#64B5BF</item>
+        <item name="android:colorPrimaryDark">#264549</item>
+        <item name="android:colorAccent">#F2DD7F</item>
+        <item name="android:colorBackground">@color/launch_coastal_mist</item>
+    </style>
+    <style name="LaunchCoastalMist.Light">
+        <item name="android:colorBackground">@color/launch_coastal_mist_light</item>
+    </style>
+    <style name="LaunchCoastalMist.Dark">
+        <item name="android:colorBackground">@color/launch_coastal_mist_dark</item>
+    </style>
+
+    <color name="launch_copper_kiln_light">#FAF7F5</color>
+    <color name="launch_copper_kiln_dark">#100703</color>
+    <color name="launch_copper_kiln">@color/launch_copper_kiln_light</color>
+    <style name="LaunchCopperKiln" parent="TrackerWindow">
+        <item name="android:colorPrimary">#B16B40</item>
+        <item name="android:colorPrimaryDark">#442918</item>
+        <item name="android:colorAccent">#6558F2</item>
+        <item name="android:colorBackground">@color/launch_copper_kiln</item>
+    </style>
+    <style name="LaunchCopperKiln.Light">
+        <item name="android:colorBackground">@color/launch_copper_kiln_light</item>
+    </style>
+    <style name="LaunchCopperKiln.Dark">
+        <item name="android:colorBackground">@color/launch_copper_kiln_dark</item>
+    </style>
+
+    <color name="launch_deep_cobalt_light">#F3F6FA</color>
+    <color name="launch_deep_cobalt_dark">#010410</color>
+    <color name="launch_deep_cobalt">@color/launch_deep_cobalt_light</color>
+    <style name="LaunchDeepCobalt" parent="TrackerWindow">
+        <item name="android:colorPrimary">#1150AF</item>
+        <item name="android:colorPrimaryDark">#061F43</item>
+        <item name="android:colorAccent">#AFF218</item>
+        <item name="android:colorBackground">@color/launch_deep_cobalt</item>
+    </style>
+    <style name="LaunchDeepCobalt.Light">
+        <item name="android:colorBackground">@color/launch_deep_cobalt_light</item>
+    </style>
+    <style name="LaunchDeepCobalt.Dark">
+        <item name="android:colorBackground">@color/launch_deep_cobalt_dark</item>
+    </style>
+
+    <color name="launch_mint_sorbet_light">#F6FAF8</color>
+    <color name="launch_mint_sorbet_dark">#0A1B14</color>
+    <color name="launch_mint_sorbet">@color/launch_mint_sorbet_light</color>
+    <style name="LaunchMintSorbet" parent="TrackerWindow">
+        <item name="android:colorPrimary">#88FFCC</item>
+        <item name="android:colorPrimaryDark">#34614E</item>
+        <item name="android:colorAccent">#F2A181</item>
+        <item name="android:colorBackground">@color/launch_mint_sorbet</item>
+    </style>
+    <style name="LaunchMintSorbet.Light">
+        <item name="android:colorBackground">@color/launch_mint_sorbet_light</item>
+    </style>
+    <style name="LaunchMintSorbet.Dark">
+        <item name="android:colorBackground">@color/launch_mint_sorbet_dark</item>
+    </style>
+
+    <color name="launch_blaze_sunset_light">#FAF6F2</color>
+    <color name="launch_blaze_sunset_dark">#170700</color>
+    <color name="launch_blaze_sunset">@color/launch_blaze_sunset_light</color>
+    <style name="LaunchBlazeSunset" parent="TrackerWindow">
+        <item name="android:colorPrimary">#E56D00</item>
+        <item name="android:colorPrimaryDark">#572A00</item>
+        <item name="android:colorAccent">#2D00F2</item>
+        <item name="android:colorBackground">@color/launch_blaze_sunset</item>
+    </style>
+    <style name="LaunchBlazeSunset.Light">
+        <item name="android:colorBackground">@color/launch_blaze_sunset_light</item>
+    </style>
+    <style name="LaunchBlazeSunset.Dark">
+        <item name="android:colorBackground">@color/launch_blaze_sunset_dark</item>
+    </style>
+
+    <color name="launch_emerald_grove_light">#F4FAF8</color>
+    <color name="launch_emerald_grove_dark">#010A06</color>
+    <color name="launch_emerald_grove">@color/launch_emerald_grove_light</color>
+    <style name="LaunchEmeraldGrove" parent="TrackerWindow">
+        <item name="android:colorPrimary">#208468</item>
+        <item name="android:colorPrimaryDark">#0C3228</item>
+        <item name="android:colorAccent">#F2893B</item>
+        <item name="android:colorBackground">@color/launch_emerald_grove</item>
+    </style>
+    <style name="LaunchEmeraldGrove.Light">
+        <item name="android:colorBackground">@color/launch_emerald_grove_light</item>
+    </style>
+    <style name="LaunchEmeraldGrove.Dark">
+        <item name="android:colorBackground">@color/launch_emerald_grove_dark</item>
+    </style>
+</resources>

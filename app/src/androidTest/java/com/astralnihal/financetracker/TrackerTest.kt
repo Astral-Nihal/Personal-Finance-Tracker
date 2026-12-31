@@ -1,6 +1,8 @@
 package com.astralnihal.financetracker
 
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
@@ -12,12 +14,17 @@ import kotlinx.coroutines.runBlocking
 import org.junit.*
 
 class TrackerTest {
-    @get:Rule val ui = createComposeRule()
+    private val ui = createComposeRule()
     private val db = Room.inMemoryDatabaseBuilder(
         InstrumentationRegistry.getInstrumentation().targetContext, FinanceDb::class.java
     ).build()
 
-    @After fun cleanup() = db.close()
+    // Dispose Compose and stop its Room collectors before closing the test database.
+    @get:Rule val lifecycle: org.junit.rules.RuleChain = org.junit.rules.RuleChain.outerRule(
+        object : org.junit.rules.ExternalResource() {
+            override fun after() = db.close()
+        }
+    ).around(ui)
 
     private fun waitFor(label: String) {
         ui.waitUntil(8000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
@@ -29,15 +36,179 @@ class TrackerTest {
     private val date = java.time.LocalDate.of(2026, 12, 30)
     private val arrival = date.startMillis() + 1000
 
+    @Test fun sheetDragAndTabReturnPreserveState() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(5000, 2500, today()) }
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithContentDescription("Add transaction").performClick()
+        ui.onNodeWithContentDescription("Drag down to dismiss").performTouchInput {
+            swipe(center, center.copy(y = center.y + height * .35f), 350)
+        }
+        ui.onNodeWithContentDescription("Amount").assertExists()
+        ui.onNodeWithContentDescription("Drag down to dismiss").performTouchInput {
+            swipe(center, center.copy(y = center.y + height * 6f), 300)
+        }
+        waitFor("Total balance")
+        ui.onNodeWithText("Reports").performClick()
+        ui.onNodeWithText("Yearly").performClick()
+        ui.onNodeWithText("History").performClick()
+        ui.onNodeWithText("Reports").performClick()
+        ui.onNodeWithText("Yearly").assertIsSelected()
+        Assert.assertTrue(runBlocking { ledger.history().first().isEmpty() })
+    }
+
+    private fun render(ledger: Ledger) {
+        ui.setContent {
+            val current = remember { mutableStateOf(palettes.first { it.name == "Deep Cobalt" }) }
+            val mode = remember { mutableStateOf(Mode.LIGHT) }
+            val reduce = remember { mutableStateOf(false) }
+            GlassTheme(current.value, mode.value, { current.value = it }, { mode.value = it },
+                reduce.value, { reduce.value = it }) {
+                Tracker(ledger) {}
+            }
+        }
+    }
+
+    private fun sampleScreen(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("samples") != "yes") return
+        ui.waitForIdle()
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        // Allow the device render thread to present the frame after the test clock settles.
+        android.os.SystemClock.sleep(180)
+        val image = ui.onRoot().captureToImage().asAndroidBitmap()
+        val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        java.io.File(dir, "$name.png").outputStream().use {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    @Test fun repeatedNavigation() {
+        val ledger = db.ledger()
+        runBlocking {
+            ledger.configure(100000, 50000, today().withDayOfYear(1))
+            ledger.record(Entry(accountId = Wallet.CASH, type = Kind.EXPENSE, amountPaise = 18500,
+                categoryId = "EXPENSE_Food", timestamp = today().startMillis()))
+        }
+        render(ledger)
+        waitFor("Total balance")
+        val measure = InstrumentationRegistry.getArguments().getString("frames") == "yes"
+        fun stats(option: String): String {
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val pipe = automation.executeShellCommand("dumpsys gfxinfo com.astralnihal.financetracker $option")
+            return android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe).bufferedReader().use { it.readText() }
+        }
+        fun cycle() {
+            listOf("Reports", "Accounts", "History", "Home").forEach {
+                ui.onNodeWithText(it).performClick()
+                ui.waitForIdle()
+            }
+        }
+        cycle()
+        if (measure) {
+            stats("reset")
+            repeat(4) { cycle() }
+            val lines = stats("").lineSequence().filter {
+                it.contains("Total frames") || it.contains("Janky frames") || it.contains("percentile")
+            }.joinToString("\n")
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
+                putString("stream", lines)
+            })
+        }
+        ui.onNodeWithText("Total balance").assertExists()
+    }
+
+    @Test fun chooseTheme() {
+        val ledger = db.ledger()
+        runBlocking {
+            ledger.configure(12345678, 102500, today())
+            ledger.record(Entry(accountId = Wallet.CASH, type = Kind.EXPENSE, amountPaise = 18500,
+                categoryId = "EXPENSE_Food", timestamp = today().startMillis(), payee = "Coffee House"))
+            ledger.record(Entry(accountId = Wallet.BANK, type = Kind.INCOME, amountPaise = 1250000,
+                categoryId = "INCOME_Salary", timestamp = today().startMillis() + 1, payee = "Studio salary"))
+        }
+        render(ledger)
+        waitFor("Total balance")
+        sampleScreen("light")
+        ui.onNodeWithContentDescription("Color theme, Deep Cobalt").performClick()
+        ui.onNodeWithText("Dark").performClick()
+        ui.onNodeWithText("Dark").assertIsSelected()
+        ui.onNodeWithText("Close").performClick()
+        sampleScreen("dark")
+        ui.onNodeWithContentDescription("Color theme, Deep Cobalt").performClick()
+        ui.onNodeWithText("Mint Sorbet").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Color theme, Mint Sorbet").assertExists()
+        sampleScreen("mint")
+        ui.onNodeWithText("Reports").performClick()
+        waitFor("Monthly")
+        sampleScreen("reports")
+        ui.onNodeWithText("Accounts").performClick()
+        ui.onNodeWithText("Mint Sorbet", substring = true).assertExists()
+        ui.onNodeWithContentDescription("Color theme, Mint Sorbet").performClick()
+        ui.onNodeWithText("Dark").assertIsSelected()
+        ui.onNodeWithText("Light").performClick()
+        ui.onNodeWithText("Light").assertIsSelected()
+        ui.onNodeWithText("Electric Orchid").performScrollTo().performClick()
+        sampleScreen("orchid")
+        ui.onNodeWithText("Home").performClick()
+        ui.onNodeWithContentDescription("Color theme, Electric Orchid").assertExists()
+        ui.onNodeWithContentDescription("Color theme, Electric Orchid").performClick()
+        ui.onNodeWithText("System").performClick()
+        ui.onNodeWithText("System").assertIsSelected()
+        ui.onNodeWithContentDescription("Reduce motion").performClick().assertIsOn()
+        ui.onNodeWithText("Close").performClick()
+        ui.onNodeWithText("Cash").performClick()
+        waitFor("Coffee House")
+        ui.onNodeWithText("1 transaction").assertExists()
+        ui.onNodeWithText("Studio salary").assertDoesNotExist()
+        sampleScreen("history")
+        ui.onNodeWithText("Home").performClick()
+        ui.onNodeWithText("View all").performClick()
+        waitFor("Studio salary")
+        ui.onNodeWithContentDescription("Search history").performTextInput("Coffee")
+        ui.onNodeWithText("Studio salary").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Clear search").performClick()
+        ui.onNodeWithText("Studio salary").assertExists()
+        Assert.assertEquals(2, runBlocking { ledger.history().first().size })
+    }
+
+    @Test fun filtersExpandInPlaceAndOpeningBalancesCanBeCancelled() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(1000, 2000, today()) }
+        render(ledger)
+        waitFor("Accounts")
+        ui.onNodeWithText("History").performClick()
+        ui.onNodeWithText("Account").performClick()
+        ui.onAllNodes(isDialog()).assertCountEquals(0)
+        ui.onNodeWithText("All accounts").assertIsSelected()
+        sampleScreen("filters")
+        ui.onNodeWithText("Month").performClick()
+        ui.onNodeWithText("All accounts").assertDoesNotExist()
+        ui.onNodeWithText("All months").performClick()
+        ui.onNodeWithText("All months").assertDoesNotExist()
+        ui.onNodeWithText("Accounts").performClick()
+        sampleScreen("accounts")
+        ui.onNodeWithText("Edit opening balances").performClick()
+        sampleScreen("opening")
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithText("Edit opening balances").assertExists()
+        ui.onNodeWithText("Transfer money").performClick()
+        sampleScreen("transfer")
+        ui.onNodeWithText("Swap accounts").performClick()
+        ui.onNodeWithText("Cancel").performClick()
+        Assert.assertTrue(runBlocking { ledger.history().first().isEmpty() })
+    }
+
     @Test fun fileControlsAndPasswordConfirmation() {
         val ledger = db.ledger()
         runBlocking { ledger.configure(1000, 2000, today()) }
-        ui.setContent { MaterialTheme { Tracker(ledger) {} } }
+        render(ledger)
         waitFor("Accounts")
         ui.onNodeWithText("Accounts").performClick()
         ui.onNodeWithText("Export and backup").performScrollTo().performClick()
         ui.onNodeWithText("Month").performClick()
         ui.onNodeWithText("Export CSV").assertIsEnabled()
+        sampleScreen("export")
         ui.onNodeWithText("Year").performClick()
         ui.onNodeWithText("All time").performClick()
         ui.onNodeWithText("Create backup").performScrollTo().performClick()
@@ -47,6 +218,37 @@ class TrackerTest {
         ui.onNodeWithText("Choose location").assertIsEnabled()
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Choose backup").performScrollTo().assertIsEnabled()
+    }
+
+    @Test fun dailyFlowPagesAndSelectsDates() {
+        val ledger = db.ledger()
+        val month = java.time.YearMonth.from(today()).minusMonths(1)
+        val last = month.atEndOfMonth()
+        runBlocking {
+            ledger.configure(1000000, 500000, month.atDay(1))
+            repeat(7) { n ->
+                val time = last.minusDays(n.toLong()).startMillis()
+                ledger.record(Entry(accountId = Wallet.CASH, type = Kind.EXPENSE,
+                    amountPaise = (n + 1) * 2450L, categoryId = if (n % 2 == 0) "EXPENSE_Food" else "EXPENSE_Bills",
+                    timestamp = time))
+                if (n % 2 == 0) ledger.record(Entry(accountId = Wallet.BANK, type = Kind.INCOME,
+                    amountPaise = (8 - n) * 3200L, categoryId = "INCOME_Salary", timestamp = time + 1))
+            }
+        }
+        render(ledger)
+        waitFor("Reports")
+        ui.onNodeWithText("Reports").performClick()
+        ui.onNodeWithContentDescription("Previous period").performClick()
+        waitFor("Daily cash flow")
+        ui.onNodeWithContentDescription("Later days").assertIsNotEnabled()
+        val day = last.minusDays(2).format(dateFormat)
+        ui.onNodeWithContentDescription("$day, income ₹192.00, expense ₹73.50").performClick().assertIsSelected()
+        ui.onNodeWithText("₹73.50").assertIsDisplayed()
+        sampleScreen("daily")
+        ui.onNodeWithContentDescription("Earlier days").performClick()
+        ui.onNodeWithContentDescription(last.minusDays(7).format(dateFormat), substring = true).assertIsSelected()
+        ui.onNodeWithContentDescription("Later days").performClick()
+        ui.onNodeWithContentDescription(last.format(dateFormat), substring = true).assertIsSelected()
     }
 
     @Test fun reportNavigationAndCategoryDetails() {
@@ -62,7 +264,7 @@ class TrackerTest {
             ledger.transfer(Wallet.BANK, Wallet.CASH, 1000, now.startMillis())
             if (start.month != now.month) ledger.record(entry.copy(timestamp = start.startMillis(), note = "January"))
         }
-        ui.setContent { MaterialTheme { Tracker(ledger) {} } }
+        render(ledger)
         waitFor("Reports")
         ui.onNodeWithText("Reports").performClick()
         ui.onNodeWithText("−₹50.00").assertExists()
@@ -141,7 +343,7 @@ class TrackerTest {
             ledger.saveSettings(settings)
             ledger.receive(sender, body, arrival, settings)
         }
-        ui.setContent { MaterialTheme { Tracker(ledger) {} } }
+        render(ledger)
         waitFor("Review")
         ui.onNodeWithText("Review").performClick()
         waitFor("Review payment")
@@ -161,20 +363,52 @@ class TrackerTest {
         }
     }
 
+    @Test fun briefTapCannotConfirmReset() {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        ui.setContent { HoldToConfirm("reset") { calls.incrementAndGet() } }
+        val control = ui.onNodeWithText("Hold to reset")
+        control.performTouchInput { click() }
+        ui.waitForIdle()
+        Assert.assertEquals(0, calls.get())
+        control.performTouchInput { down(center) }
+        ui.waitUntil(3000) { calls.get() == 1 }
+        control.performTouchInput { up() }
+        ui.waitForIdle()
+        Assert.assertEquals(1, calls.get())
+    }
+
+    @Test fun calendarRespectsTrackingWindow() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(10000, 5000, today()) }
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithContentDescription("Add transaction").performClick()
+        ui.onNodeWithText("Date").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Previous month").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Next month").assertIsNotEnabled()
+        ui.onNodeWithText(today().dayOfMonth.toString()).assertIsSelected()
+        ui.onNodeWithText("Set date").performClick()
+        ui.onNodeWithText("Set date").assertDoesNotExist()
+        ui.onNodeWithText("Cancel").performScrollTo().performClick()
+        waitFor("Total balance")
+        Assert.assertTrue(runBlocking { ledger.history().first().isEmpty() })
+    }
+
     @Test fun manualExpenseLifecycle() {
         val ledger = db.ledger()
         runBlocking { ledger.configure(10000, 5000, today()) }
-        ui.setContent { MaterialTheme { Tracker(ledger) {} } }
-        waitFor("Add transaction")
-        ui.onNodeWithText("Add transaction").performClick()
-        ui.onNodeWithText("Amount").performTextInput("12.34")
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithContentDescription("Add transaction").performClick()
+        ui.onNodeWithContentDescription("Amount").performTextInput("12.34")
+        sampleScreen("editor")
         ui.onNodeWithText("Choose category").performScrollTo().performClick()
         ui.onNodeWithText("Food").performClick()
         ui.onNodeWithText("Save transaction").performScrollTo().performClick()
         waitFor("₹37.66")
         ui.onNodeWithText("History").performClick()
         ui.onNodeWithText("Food").performClick()
-        ui.onNodeWithText("Amount").performTextReplacement("10")
+        ui.onNodeWithContentDescription("Amount").performTextReplacement("10")
         ui.onNodeWithText("Save changes").performScrollTo().performClick()
         waitFor("−₹10.00")
         ui.onNodeWithText("Food").performClick()

@@ -41,6 +41,24 @@ class ReportDataTest {
         assertEquals(all.totals.received, all.trend.sumOf { it.received })
     }
 
+    @Test fun dailyTotalsRespectIndiaMidnightTrackingWindowAndEmptyDays() {
+        val first = LocalDate.of(2024, 2, 26)
+        val leap = LocalDate.of(2024, 2, 29)
+        val rows = listOf(expense(first.minusDays(1), 99), expense(first, 120),
+            expense(first, 30), expense(first, 90).copy(needsReview = true),
+            expense(first, 500).copy(transferKey = "pair"), expense(first, 50, "skip"),
+            expense(leap, 20).copy(timestamp = leap.startMillis() - 1),
+            expense(leap, 800, "pay").copy(type = Kind.INCOME))
+        val year = ReportYear(rows, categories, 2024, first.startMillis())
+        val days = year.daily(2, leap.plusDays(1))
+        assertEquals(listOf(150L, 0L, 20L, 0L), days.map { it.second.spent.longValueExact() })
+        assertEquals(leap, days.last().first)
+        assertEquals(800L.toBigInteger(), days.last().second.received)
+        assertEquals(year.report(2).totals.net, days.sumOf { it.second.net })
+        assertEquals(1, year.daily(2, first).size)
+        assertTrue(year.daily(1, leap).isEmpty())
+    }
+
     @Test fun largestFirstAndOnlyMatchingEntries() {
         val rent = expense(start, 300, "rent")
         val rows = listOf(rent, expense(start, 100), expense(start.plusMonths(1), 1111))

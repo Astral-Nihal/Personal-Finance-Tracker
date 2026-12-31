@@ -3,7 +3,6 @@ package com.astralnihal.financetracker
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -11,21 +10,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-val green = Color(0xFF064F42)
+
 
 fun money(value: Long) = money(value.toBigInteger())
 
@@ -37,9 +33,7 @@ fun money(value: java.math.BigInteger): String {
 }
 
 @Composable
-fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
-    val rows by remember(ledger) { ledger.balances() }.collectAsStateWithLifecycle(null)
-    val accounts = rows ?: return
+fun Accounts(ledger: Ledger, accounts: List<Balance>, smsTest: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val messages = remember { SnackbarHostState() }
     var page by rememberSaveable { mutableStateOf("accounts") }
@@ -82,22 +76,25 @@ fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
     }
     if (page == "sms") {
         Column(Modifier.safeDrawingPadding()) {
-            TextButton({ navigate("accounts") }) { Text("‹  Back to accounts") }
+            Action({ navigate("accounts") }, mark = Mark.PREV) { Text("Back to accounts") }
             smsTest()
         }
         return
     }
-    Scaffold(containerColor = Color(0xFFF5F8F5), snackbarHost = { SnackbarHost(messages) }) { inset ->
+    Scaffold(containerColor = androidx.compose.ui.graphics.Color.Transparent, snackbarHost = { Notice(messages) }) { inset ->
         Column(
             Modifier.fillMaxSize().padding(inset).consumeWindowInsets(inset).imePadding().verticalScroll(key(page) { rememberScrollState() })
-                .padding(horizontal = 22.dp, vertical = 24.dp),
+                .padding(pageInset),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("FINANCE TRACKER", Modifier.weight(1f), color = green,
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                if (page != "accounts") TextButton({ navigate("accounts") }, enabled = !saving) { Text("Cancel") }
-            }
+            if (page != "accounts") {
+                val title = when (page) {
+                    "restart" -> "Reset tracking"
+                    "transfer" -> "Transfer money"
+                    else -> "Opening balances"
+                }
+                FormHeader(title) { CancelAction({ navigate("accounts") }, enabled = !saving) }
+            } else if (accounts.isEmpty()) Heading("Opening balances")
             when {
                 page == "restart" -> OpeningForm(emptyList(), saving, restart = true) { bank, cash, date ->
                     submit { ledger.restart(bank, cash, date); null }
@@ -110,36 +107,47 @@ fun Accounts(ledger: Ledger, smsTest: @Composable () -> Unit) {
                 }
                 else -> {
                     Heading("Accounts")
-                    accounts.forEach { row ->
-                        val bank = row.account.id == Wallet.BANK
-                        Surface(
-                            Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-                            color = if (bank) green else Color(0xFFDDEDE3),
-                            contentColor = if (bank) Color.White else green
-                        ) {
-                            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(row.account.id.label, fontWeight = FontWeight.Medium)
-                                Text(money(row.current), style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold)
-                                Text("Opening balance   ${money(row.account.openingBalancePaise)}",
-                                    style = MaterialTheme.typography.bodySmall)
+                    Text("Tracking since ${openingDate(accounts).format(dateFormat)}", color = muted)
+                    GlassPanel(Modifier.fillMaxWidth()) {
+                        Column {
+                            accounts.forEach { row ->
+                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                                    Glyph(if (row.account.id == Wallet.BANK) Mark.BANK else Mark.CASH, actionColor)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(row.account.id.label, style = MaterialTheme.typography.titleMedium)
+                                        Text("Opened at ${money(row.account.openingBalancePaise)}",
+                                            style = MaterialTheme.typography.bodySmall, color = muted)
+                                    }
+                                    ChangingAmount(money(row.current), MaterialTheme.typography.titleMedium)
+                                }
+                                Hairline(Modifier.padding(horizontal = 16.dp))
+                            }
+                            Action({ navigate("edit") }, Modifier.fillMaxWidth().padding(12.dp), mark = Mark.EDIT) {
+                                Text("Edit opening balances")
                             }
                         }
                     }
-                    Text("Tracking since ${openingDate(accounts).format(dateFormat)}", color = green)
-                    Button({ navigate("transfer") }, Modifier.fillMaxWidth()) { Text("Transfer money") }
-                    OutlinedButton({ navigate("edit") }, Modifier.fillMaxWidth()) { Text("Edit opening balances") }
+                    PrimaryButton({ navigate("transfer") }, Modifier.fillMaxWidth()) {
+                        Glyph(Mark.MOVE, LocalContentColor.current, 18.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Transfer money")
+                    }
+                    PalettePicker()
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (page == "accounts") {
-                OutlinedButton({ navigate("files") }, Modifier.fillMaxWidth()) {
-                    Text(if (accounts.isEmpty()) "Restore from backup" else "Export and backup")
+                GlassPanel(Modifier.fillMaxWidth()) {
+                    Column {
+                        SettingsRow(if (accounts.isEmpty()) "Restore from backup" else "Export and backup") { navigate("files") }
+                        Hairline(Modifier.padding(horizontal = 16.dp))
+                        SettingsRow("Test SMS reception") { navigate("sms") }
+                    }
                 }
-                TextButton({ navigate("sms") }) { Text("Test SMS reception") }
             }
             if (page == "accounts" && accounts.isNotEmpty()) {
-                TextButton({ navigate("restart") }) {
+                Action({ navigate("restart") }, Modifier.fillMaxWidth(), mark = Mark.TRASH, destructive = true) {
                     Text("Reset tracking", color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -153,21 +161,22 @@ private fun openingDate(rows: List<Balance>) = rows.firstOrNull()?.let {
 
 @Composable
 fun Heading(text: String) {
-    Text(text, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = green)
+    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+        Text(text, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold, color = ink)
+    }
 }
 
 @Composable
 fun Amount(label: String, value: String, modifier: Modifier = Modifier, change: (String) -> Unit) {
     val invalid = value.isNotEmpty() && paise(value) == null
-    OutlinedTextField(
+    SoftField(
         value, change, modifier.fillMaxWidth(), label = { Text(label) }, prefix = { Text("₹ ") },
-        singleLine = true, isError = invalid, shape = RoundedCornerShape(14.dp),
+        isError = invalid,
         supportingText = if (invalid) ({ Text("Use a positive amount or zero, with up to two decimals.") }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OpeningForm(rows: List<Balance>, saving: Boolean, restart: Boolean = false, save: (Long, Long, LocalDate) -> Unit) {
     fun initial(id: Wallet) = rows.find { it.account.id == id }?.let { rupees(it.account.openingBalancePaise) }.orEmpty()
@@ -176,37 +185,33 @@ private fun OpeningForm(rows: List<Balance>, saving: Boolean, restart: Boolean =
     var date by rememberSaveable { mutableStateOf(openingDate(rows)) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var confirm by rememberSaveable { mutableStateOf(false) }
-    Heading(if (restart) "Reset tracking" else "Opening balances")
     if (restart) Text("This permanently deletes all transactions and transfers. Your categories stay saved.",
         color = MaterialTheme.colorScheme.error)
     Text("Enter what you had at the start of the selected day, before any transactions. Both accounts use the same date.")
-    OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text("Start date   ·   ${date.format(dateFormat)}") }
-    if (choosing) {
-        val picker = rememberDatePickerState(initialSelectedDateMillis = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
-        val chosen = picker.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
-        DatePickerDialog(onDismissRequest = { choosing = false }, confirmButton = {
-            TextButton({ date = requireNotNull(chosen); choosing = false }, enabled = chosen != null && chosen <= today()) { Text("Set date") }
-        }, dismissButton = { TextButton({ choosing = false }) { Text("Cancel") } }) {
-            DatePicker(picker)
-        }
+    GlassButton({ choosing = true }, Modifier.fillMaxWidth()) {
+        Glyph(Mark.DATE, actionColor, 19.dp)
+        Spacer(Modifier.width(10.dp))
+        Text("Start date", Modifier.weight(1f))
+        Text(date.format(dateFormat))
     }
+    if (choosing) CalendarPrompt(date, LocalDate.of(1900, 1, 1), { choosing = false }) { date = it }
     Amount("Indian Bank", bank) { bank = it }
     Amount("Cash in hand", cash) { cash = it }
     val b = paise(bank)
     val c = paise(cash)
-    Button({
+    PrimaryButton({
         if (restart) confirm = true else save(requireNotNull(b), requireNotNull(c), date)
     }, Modifier.fillMaxWidth(), enabled = !saving && b != null && c != null) {
+        Glyph(if (restart) Mark.TRASH else Mark.CHECK, LocalContentColor.current, 19.dp)
+        Spacer(Modifier.width(8.dp))
         Text(if (restart) "Review reset" else "Save opening balances")
     }
-    if (confirm && b != null && c != null) AlertDialog(
+    if (confirm && b != null && c != null) Prompt(
         onDismissRequest = { confirm = false },
         title = { Text("Delete all transactions?") },
         text = { Text("Start on ${date.format(dateFormat)} with ${money(b)} in Indian Bank and ${money(c)} in cash. This cannot be undone.") },
-        confirmButton = { TextButton({ confirm = false; save(b, c, date) }) {
-            Text("Delete and reset", color = MaterialTheme.colorScheme.error)
-        } },
-        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } }
+        confirmButton = { HoldToConfirm("reset") { confirm = false; save(b, c, date) } },
+        dismissButton = { CancelAction({ confirm = false }) }
     )
 }
 
@@ -215,17 +220,31 @@ private fun TransferForm(rows: List<Balance>, saving: Boolean, save: (Wallet, Wa
     var from by rememberSaveable { mutableStateOf(Wallet.BANK) }
     val to = if (from == Wallet.BANK) Wallet.CASH else Wallet.BANK
     var amount by rememberSaveable { mutableStateOf("") }
-    Heading("Transfer money")
     Text("Record a withdrawal or deposit you already made. This only updates your tracker.")
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(18.dp)) {
-            Text("From   ${from.label}   ·   ${money(rows.first { it.account.id == from }.current)}")
-            TextButton({ from = to }) { Text("⇅  Swap accounts") }
-            Text("To        ${to.label}")
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            listOf("From" to from, "To" to to).forEach { (label, wallet) ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(label, Modifier.width(48.dp), color = muted)
+                    Text(wallet.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(money(rows.first { it.account.id == wallet }.current))
+                }
+            }
+            Action({ from = to }, Modifier.fillMaxWidth(), mark = Mark.MOVE) { Text("Swap accounts") }
         }
     }
     Amount("Amount", amount) { amount = it }
     val value = paise(amount)
-    Button({ save(from, to, requireNotNull(value)) }, Modifier.fillMaxWidth(),
+    PrimaryButton({ save(from, to, requireNotNull(value)) }, Modifier.fillMaxWidth(),
         enabled = !saving && value != null && value > 0) { Text("Record transfer") }
+}
+
+@Composable
+private fun SettingsRow(title: String, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().touch(action = action).padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Glyph(Mark.NEXT, muted, 16.dp)
+    }
 }
