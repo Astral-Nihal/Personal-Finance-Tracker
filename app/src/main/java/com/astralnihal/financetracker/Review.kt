@@ -25,6 +25,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 fun SmsResult.Reason.explanation() = when (this) {
     SmsResult.Reason.FORMAT -> "Unrecognised format. Check the original SMS before entering details."
@@ -35,21 +37,21 @@ fun SmsResult.Reason.explanation() = when (this) {
 }
 
 // History contains just the source leg for each transfer.
-fun SmsDraft.expectedBalance(bank: Account, history: List<Entry>): java.math.BigInteger? {
-    if (amount == null) return null
-    var total = bank.openingBalancePaise.toBigInteger()
-    for (e in history) {
-        if (e.timestamp !in bank.openingAt..timestamp || e.needsReview) continue
-        if (e.accountId == Wallet.BANK) {
-            total += if (e.type == Kind.INCOME) e.amountPaise.toBigInteger() else -e.amountPaise.toBigInteger()
-        } else if (e.transferKey != null) total += e.amountPaise.toBigInteger()
-    }
-    return total + if (type == Kind.INCOME) amount.toBigInteger() else -amount.toBigInteger()
-}
+fun SmsDraft.expectedBalance(bank: Account, history: List<Entry>) =
+    reviewBalances(bank, history.sortedByDescending { it.timestamp }, listOf(this))[token]
 
 @Composable
 fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
                  history: List<Entry>, review: (String) -> Unit) {
+    // Keep Compose from hashing the full ledger for a composition key.
+    val request = remember(bank, history, pending) { Any() }
+    val expectedByToken = key(request) {
+        produceState<Map<String, java.math.BigInteger>>(emptyMap()) {
+            if (pending.isNotEmpty()) value = withContext(Dispatchers.Default) {
+                reviewBalances(bank, history, pending)
+            }
+        }
+    }
     val settings by remember(ledger) { ledger.settings() }.collectAsStateWithLifecycle(null)
     var discard by remember { mutableStateOf<SmsDraft?>(null) }
     val scope = rememberCoroutineScope()
@@ -96,7 +98,7 @@ fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
                     draft.reason?.let { Text(it.explanation(), color = MaterialTheme.colorScheme.error) }
                     if (draft.balance != null) {
                         Text("SMS balance  ${money(draft.balance)}")
-                        val expected = remember(history, bank, draft) { draft.expectedBalance(bank, history) }
+                        val expected = expectedByToken.value[draft.token]
                         if (expected != null && expected != draft.balance.toBigInteger()) {
                             Text("Balance mismatch. Confirmed entries plus this payment give ${money(expected)}. Check earlier payments.",
                                 color = MaterialTheme.colorScheme.error)

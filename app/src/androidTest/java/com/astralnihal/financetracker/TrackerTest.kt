@@ -58,6 +58,25 @@ class TrackerTest {
         Assert.assertTrue(runBlocking { ledger.history().first().isEmpty() })
     }
 
+    @Test fun hiddenHistoryCannotInterceptBackOrExposeItsMenu() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(1000, 2000, today()) }
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithText("History").performClick()
+        ui.onNodeWithText("Account").performClick()
+        ui.onNodeWithText("All accounts").assertIsSelected()
+        ui.onNodeWithText("Reports").performClick()
+        waitFor("Monthly")
+        ui.onNodeWithText("All accounts").assertDoesNotExist()
+        ui.onNodeWithText("Total balance").assertDoesNotExist()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("Total balance")
+        ui.onNodeWithText("History").performClick()
+        ui.onNodeWithText("Account").assertIsDisplayed()
+        ui.onNodeWithText("All accounts").assertDoesNotExist()
+    }
+
     private fun render(ledger: Ledger) {
         ui.setContent {
             val current = remember { mutableStateOf(palettes.first { it.name == "Deep Cobalt" }) }
@@ -166,9 +185,12 @@ class TrackerTest {
         ui.onNodeWithText("View all").performClick()
         waitFor("Studio salary")
         ui.onNodeWithContentDescription("Search history").performTextInput("Coffee")
+        waitFor("1 transaction")
         ui.onNodeWithText("Studio salary").assertDoesNotExist()
         ui.onNodeWithContentDescription("Clear search").performClick()
-        ui.onNodeWithText("Studio salary").assertExists()
+        waitFor("2 transactions")
+        waitFor("Studio salary")
+        ui.onNodeWithText("Studio salary").assertIsDisplayed()
         Assert.assertEquals(2, runBlocking { ledger.history().first().size })
     }
 

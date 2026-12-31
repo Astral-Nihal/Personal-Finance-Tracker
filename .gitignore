@@ -8,3 +8,7 @@ local.properties
 *.keystore
 *.csv
 *.db
+
+# Optional local navigation benchmarks
+/macrobenchmark/
+/app/src/benchmark/

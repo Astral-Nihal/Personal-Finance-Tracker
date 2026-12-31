@@ -33,10 +33,11 @@ fun money(value: java.math.BigInteger): String {
 }
 
 @Composable
-fun Accounts(ledger: Ledger, accounts: List<Balance>, smsTest: @Composable () -> Unit) {
+fun Accounts(ledger: Ledger, accounts: List<Balance>, smsTest: @Composable () -> Unit,
+             pageState: MutableState<String> = rememberSaveable { mutableStateOf("accounts") }) {
     val scope = rememberCoroutineScope()
     val messages = remember { SnackbarHostState() }
-    var page by rememberSaveable { mutableStateOf("accounts") }
+    var page by pageState
     var saving by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     fun navigate(target: String) {

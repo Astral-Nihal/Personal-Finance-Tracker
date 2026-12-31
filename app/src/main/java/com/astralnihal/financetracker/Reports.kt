@@ -37,7 +37,7 @@ private val expenseColor: Color @Composable get() = if (night) androidx.compose.
 private val secondaryText: Color @Composable get() = muted
 
 @Composable
-internal fun Reports(history: List<Entry>, categories: Map<String, Category>, day: LocalDate,
+internal fun Reports(store: ReportStore, day: LocalDate,
                      openingAt: Long, open: (Long) -> Unit) {
     val first = YearMonth.from(Instant.ofEpochMilli(openingAt).atZone(india))
     val last = YearMonth.from(day)
@@ -46,17 +46,23 @@ internal fun Reports(history: List<Entry>, categories: Map<String, Category>, da
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     val period = (selection ?: last).coerceIn(first, last)
     val title = if (yearly) period.year.toString() else period.format(monthTitle)
-    val year = remember(history, categories, period.year, openingAt) {
-        ReportYear(history, categories, period.year, openingAt)
+    val listState = rememberLazyListState()
+    val year = key(store, period.year) {
+        produceState(store.cached(period.year)) {
+            if (value == null) value = store.load(period.year)
+        }.value
     }
-    val report = remember(year, yearly, period) { year.report(if (yearly) null else period.monthValue) }
+    if (year == null) {
+        LoadingLedger()
+        return
+    }
+    val report = if (yearly) year.annual else year.monthly[period.monthValue - 1]
     val spending = remember(report) { report.spending.filter { it.amount.signum() > 0 } }
     val selected = report.spending.find { it.category.id == detail }
     val colors = listOf(expenseColor, incomeColor, lerp(palette.main, palette.accent, .45f),
         palette.light, actionColor, palette.accent, palette.main, muted)
-    val listState = rememberLazyListState()
     if (selected != null) {
-        BackHandler { detail = null }
+        BackHandler(LocalTabActive.current) { detail = null }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(pageInset),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -105,7 +111,7 @@ internal fun Reports(history: List<Entry>, categories: Map<String, Category>, da
         }
         item {
             if (!yearly) {
-                val days = remember(year, period, day) { year.daily(period.monthValue, day) }
+                val days = year.days[period.monthValue - 1]
                 key(period) { DailyFlow(days, incomeColor, expenseColor) }
             } else Trend(report.trend, period.year, first, last) {
                 selection = it

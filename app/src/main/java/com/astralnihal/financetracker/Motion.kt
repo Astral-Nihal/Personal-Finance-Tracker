@@ -3,8 +3,12 @@ package com.astralnihal.financetracker
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterIsInstance
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -30,20 +34,42 @@ import androidx.compose.ui.unit.*
 
 internal val LocalMotion = compositionLocalOf { true }
 
-@Composable
-internal fun Modifier.pressFeedback(source: MutableInteractionSource, depth: Float = .96f): Modifier {
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && LocalMotion.current) depth else 1f,
-        spring(dampingRatio = .82f, stiffness = if (pressed) 1800f else 580f), label = "Press")
-    return graphicsLayer { scaleX = scale; scaleY = scale }
+// A null interaction source lets Compose create the indication lazily on first
+// input. Idle rows need neither an animation coroutine nor their own GPU layer.
+private data class PressIndication(val depth: Float) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource) = PressNode(interactionSource, depth)
 }
 
-@Composable
-internal fun Modifier.touch(label: String? = null, action: () -> Unit): Modifier {
-    val source = remember { MutableInteractionSource() }
-    return pressFeedback(source).clickable(source, indication = null, role = Role.Button,
-        onClickLabel = label, onClick = action)
+private class PressNode(private val source: InteractionSource, private val depth: Float) :
+    Modifier.Node(), DrawModifierNode {
+    private val factor = Animatable(1f)
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            source.interactions.filterIsInstance<PressInteraction>().collectLatest { event ->
+                val pressed = event is PressInteraction.Press
+                factor.animateTo(if (pressed) depth else 1f,
+                    spring(dampingRatio = .82f, stiffness = if (pressed) 1800f else 580f))
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (factor.value == 1f) drawContent()
+        else scale(factor.value) { this@draw.drawContent() }
+    }
 }
+
+private val regularPress = PressIndication(.96f)
+private val tabPress = PressIndication(.90f)
+
+@Composable
+internal fun pressIndication(tab: Boolean = false): IndicationNodeFactory? =
+    if (!LocalMotion.current) null else if (tab) tabPress else regularPress
+
+@Composable
+internal fun Modifier.touch(label: String? = null, action: () -> Unit): Modifier =
+    clickable(null, pressIndication(), role = Role.Button, onClickLabel = label, onClick = action)
 
 @Composable
 internal fun ChangingAmount(value: String, style: TextStyle, color: Color = ink) {
@@ -95,12 +121,14 @@ internal enum class Mark(val path: String) {
     PREV("M15 5L8 12L15 19"),
     NEXT("M9 5L16 12L9 19"),
     CLOSE("M6 6L18 18M18 6L6 18"),
-    CHECK("M4 12L10 18L20 6")
+    CHECK("M4 12L10 18L20 6");
+
+    val outline by lazy { PathParser().parsePathString(path).toPath() }
 }
 
 @Composable
 internal fun Glyph(mark: Mark, color: Color = ink, sizeDp: Dp = 22.dp) {
-    val path = remember(mark) { PathParser().parsePathString(mark.path).toPath() }
+    val path = mark.outline
     Canvas(Modifier.size(sizeDp)) {
         scale(size.width / 24f, pivot = Offset.Zero) {
             drawPath(path, color, style = Stroke(if (mark == Mark.REPORT) 3.3f else 1.85f,
@@ -127,10 +155,9 @@ internal fun SliderTabs(labels: List<String>, selected: Int, change: (Int) -> Un
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { i, label ->
                 val active = i == selected
-                val source = remember { MutableInteractionSource() }
                 val tint = if (active) actionColor else muted
-                Column(Modifier.weight(1f).pressFeedback(source, .90f)
-                    .selectable(active, source, indication = null, role = if (dock) Role.Tab else Role.RadioButton) { change(i) }
+                Column(Modifier.weight(1f)
+                    .selectable(active, null, indication = pressIndication(tab = true), role = if (dock) Role.Tab else Role.RadioButton) { change(i) }
                     .heightIn(min = if (dock) 54.dp else 40.dp).padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     if (marks != null) {

@@ -72,9 +72,8 @@ internal fun CancelAction(close: () -> Unit, enabled: Boolean = true) {
 internal fun BareAction(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                     tint: Color = actionColor, padding: PaddingValues = PaddingValues(horizontal = 12.dp),
                     surface: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    Row(modifier.graphicsLayer { alpha = if (enabled) 1f else .68f }
-        .pressFeedback(source).then(surface).clickable(source, null, enabled, role = Role.Button, onClick = onClick)
+    Row(modifier.then(if (enabled) Modifier else Modifier.graphicsLayer { alpha = .68f })
+        .clickable(null, pressIndication(), enabled, role = Role.Button, onClick = onClick).then(surface)
         .defaultMinSize(48.dp, 48.dp).padding(padding),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         CompositionLocalProvider(LocalContentColor provides tint) {
@@ -176,7 +175,9 @@ internal class MenuChoice<T>(
 internal fun InlineMenus(vararg menus: MenuChoice<*>) {
     var open by remember(menus.size) { mutableIntStateOf(-1) }
     val focus = LocalFocusManager.current
-    BackHandler(open >= 0) { open = -1 }
+    val visible = LocalTabActive.current
+    BackHandler(visible && open >= 0) { open = -1 }
+    if (!visible && open >= 0) SideEffect { open = -1 }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             menus.forEachIndexed { index, menu ->

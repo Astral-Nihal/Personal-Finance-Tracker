@@ -7,3 +7,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "PersonalFinanceTracker"
 include ':app'
+if (file('macrobenchmark/build.gradle').isFile() && file('app/src/benchmark/AndroidManifest.xml').isFile()) {
+    include ':macrobenchmark'
+}

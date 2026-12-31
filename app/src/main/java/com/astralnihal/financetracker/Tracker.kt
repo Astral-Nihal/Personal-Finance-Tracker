@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,14 +39,42 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
 
 
+internal val LocalTabActive = compositionLocalOf { true }
+
+// Keep a visited tab's composition, but never measure, place or expose the
+// inactive child. A transparent layer alone would still accept input.
+@Composable
+private fun TabSlot(active: Boolean, content: @Composable () -> Unit) {
+    Layout(
+        modifier = if (active) Modifier else Modifier.clearAndSetSemantics {},
+        content = {
+            CompositionLocalProvider(LocalTabActive provides active) {
+                Box(Modifier.fillMaxSize().rubberBand()) { content() }
+            }
+        }
+    ) { children, constraints ->
+        if (!active) layout(0, 0) {}
+        else {
+            val child = children.single().measure(constraints)
+            layout(child.width, child.height) { child.place(0, 0) }
+        }
+    }
+}
+
 @Composable
 fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     val balances by remember(ledger) { ledger.balances() }.collectAsStateWithLifecycle(null)
-    val entries by remember(ledger) { ledger.history() }.collectAsStateWithLifecycle(null)
+    val entries by remember(ledger) {
+        ledger.history().distinctUntilChanged().map(::HistorySnapshot).flowOn(Dispatchers.Default)
+    }.collectAsStateWithLifecycle(null)
     val pending by remember(ledger) { ledger.drafts() }.collectAsStateWithLifecycle(emptyList())
     val categories by remember(ledger) { ledger.categories() }.collectAsStateWithLifecycle(null)
     val ready = balances != null && entries != null && categories != null
@@ -60,18 +89,32 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
         return
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val focus = LocalFocusManager.current
+    var day by remember { mutableStateOf(today()) }
+    // Drop hidden screens on ledger changes so they don't process new data offscreen.
+    var visited by remember(history, accounts, names, day) { mutableIntStateOf(1 shl tab) }
+    val page = rememberSaveable { mutableStateOf("accounts") }
+    var historyReset by rememberSaveable { mutableIntStateOf(0) }
+    var reportReset by rememberSaveable { mutableIntStateOf(0) }
+    fun navigate(destination: Int) {
+        if (tab == destination) return
+        focus.clearFocus(force = true)
+        visited = visited or (1 shl destination)
+        tab = destination
+    }
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     val states = rememberSaveableStateHolder()
-    var day by remember { mutableStateOf(today()) }
     LaunchedEffect(Unit) {
         while (true) {
             day = today()
             delay(30_000)
         }
     }
+    val openingAt = accounts.first().account.openingAt
+    val reports = remember(history, names, openingAt, day) { ReportStore(history, names, openingAt, day) }
     var reviewing by rememberSaveable { mutableStateOf<String?>(null) }
     val presenting = editing != null || reviewing != null
-    BackHandler(tab != 0 && !presenting) { tab = 0 }
+    BackHandler(tab != 0 && !presenting) { navigate(0) }
     val motion = LocalMotion.current
     var requestedWallet by rememberSaveable { mutableStateOf<Wallet?>(null) }
     val depth by animateFloatAsState(if (!presenting || !motion) 1f else .955f, spring(.9f, 420f), label = "Sheet depth")
@@ -81,7 +124,7 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
         Row(Modifier.navigationBarsPadding().padding(horizontal = pageInset, vertical = 9.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                SliderTabs(listOf("Home", "History", "Reports", "Review", "Accounts"), tab, { tab = it },
+                SliderTabs(listOf("Home", "History", "Reports", "Review", "Accounts"), tab, { navigate(it) },
                     listOf(Mark.HOME, Mark.HISTORY, Mark.REPORT, Mark.REVIEW, Mark.WALLET), pending.size)
             }
             // Keep the same hit targets and layout throughout a tab change.
@@ -92,17 +135,31 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
         }
     }) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-            // Only one section owns collectors, layout and touch events at a time.
-            key(tab) {
-                Box(Modifier.fillMaxSize().rubberBand()) {
-                    states.SaveableStateProvider(tab) {
-                        when (tab) {
-                            4 -> Accounts(ledger, accounts, smsTest)
-                            2 -> Reports(history, names, day, accounts.first().account.openingAt) { editing = it }
-                            3 -> ReviewScreen(ledger, accounts.first { it.account.id == Wallet.BANK }.account,
-                                pending, history) { reviewing = it }
-                            else -> Feed(tab == 0, accounts, history, names, day, requestedWallet, { states.removeState(2); tab = 2 },
-                                { requestedWallet = null }, { wallet -> states.removeState(1); requestedWallet = wallet; tab = 1 }) { editing = it }
+            for (section in 0..4) {
+                val active = tab == section
+                if (visited and (1 shl section) == 0) continue
+                // Screens with permission launchers, file operations or live
+                // collectors must still be disposed when the user leaves.
+                if (!active && (section == 3 || (section == 4 && page.value != "accounts"))) continue
+                key(section) {
+                    TabSlot(active) {
+                        states.SaveableStateProvider(section) {
+                            when (section) {
+                                4 -> Accounts(ledger, accounts, smsTest, page)
+                                3 -> ReviewScreen(ledger, accounts.first { it.account.id == Wallet.BANK }.account,
+                                    pending, history.entries) { reviewing = it }
+                                2 -> key(reportReset) {
+                                    Reports(reports, day, openingAt) { editing = it }
+                                }
+                                else -> key(if (section == 1) historyReset else 0) {
+                                    Feed(section == 0, accounts, history, names, day,
+                                        if (section == 1) requestedWallet else null,
+                                        { reportReset++; navigate(2) },
+                                        { requestedWallet = null },
+                                        { wallet -> historyReset++; requestedWallet = wallet; navigate(1) }
+                                    ) { editing = it }
+                                }
+                            }
                         }
                     }
                 }
@@ -117,7 +174,7 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     AnimatedVisibility(presenting, enter = if (motion) fadeIn(tween(150)) else EnterTransition.None,
         exit = if (motion) fadeOut(tween(230)) else ExitTransition.None) {
         val key = remember { id }
-        val entry = remember { history.find { it.id == key } }
+        val entry = remember { key?.let(history.byId::get) }
         val draft = remember { pending.find { it.token == reviewing } }
         if (key != 0L && entry == null && draft == null) {
             LaunchedEffect(Unit) { editing = null; reviewing = null }
@@ -146,7 +203,7 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Feed(home: Boolean, accounts: List<Balance>, history: List<Entry>,
+private fun Feed(home: Boolean, accounts: List<Balance>, history: HistorySnapshot,
                  names: Map<String, Category>, day: LocalDate, requestedWallet: Wallet?, reports: () -> Unit,
                  consumed: () -> Unit, seeAll: (Wallet?) -> Unit, open: (Long) -> Unit) {
     var search by rememberSaveable { mutableStateOf("") }
@@ -161,11 +218,19 @@ private fun Feed(home: Boolean, accounts: List<Balance>, history: List<Entry>,
             consumed()
         }
     }
-    val filter = HistoryFilter(search, type, wallet, category, month)
-    val shown = remember(history, names, filter, home) {
-        if (home) history.take(5) else if (filter == HistoryFilter()) history else filter.apply(history, names)
+    val filter = HistoryFilter(search, type, requestedWallet ?: wallet, category, month)
+    val shown = when {
+        home -> history.recent
+        filter == HistoryFilter() -> history.entries
+        else -> key(history, names) {
+            // Keep the last complete result while the next query runs. Reset only
+            // when the underlying ledger changes, so deleted rows cannot linger.
+            produceState<List<Entry>?>(null, filter) {
+                value = history.matching(filter, names)
+            }.value
+        }
     }
-    val months = remember(history, home) { if (home) emptyList() else history.map { it.day().withDayOfMonth(1) }.distinct() }
+    val months = history.months
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(pageInset),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (home) {
@@ -181,7 +246,7 @@ private fun Feed(home: Boolean, accounts: List<Balance>, history: List<Entry>,
                     PalettePicker(compact = true)
                 }
             }
-            item { Summary(accounts, history, day, seeAll, reports) }
+            item { Summary(accounts, history.summary(day), day, seeAll, reports) }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Recent activity", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -204,7 +269,7 @@ private fun Feed(home: Boolean, accounts: List<Balance>, history: List<Entry>,
                         { if (it == null) "All categories" else "${it.name} · ${it.type.name.lowercase()}" }) { category = it?.id }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (shown.size == 1) "1 transaction" else "${shown.size} transactions",
+                    Text(if (shown == null) "" else if (shown.size == 1) "1 transaction" else "${shown.size} transactions",
                         Modifier.weight(1f), color = muted)
                     if (filter != HistoryFilter()) Action({
                         search = ""; type = Filter.ALL; wallet = null; category = null; month = null
@@ -212,13 +277,14 @@ private fun Feed(home: Boolean, accounts: List<Balance>, history: List<Entry>,
                 }
             }
         }
+        if (shown == null) return@LazyColumn
         if (shown.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(vertical = 30.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Glyph(if (history.isEmpty()) Mark.WALLET else Mark.SEARCH, muted, 30.dp)
-                Text(if (history.isEmpty()) "No transactions yet" else "No matching transactions.",
+                Glyph(if (history.entries.isEmpty()) Mark.WALLET else Mark.SEARCH, muted, 30.dp)
+                Text(if (history.entries.isEmpty()) "No transactions yet" else "No matching transactions.",
                     style = MaterialTheme.typography.titleMedium)
-                Text(if (history.isEmpty()) "Tap + to record income or an expense." else "Try another search or clear your filters.",
+                Text(if (history.entries.isEmpty()) "Tap + to record income or an expense." else "Try another search or clear your filters.",
                     style = MaterialTheme.typography.bodyMedium, color = muted)
             }
         }
@@ -263,7 +329,7 @@ private fun HistorySearch(search: String, change: (String) -> Unit) {
 }
 
 @Composable
-private fun Summary(accounts: List<Balance>, history: List<Entry>, day: LocalDate, view: (Wallet?) -> Unit, reports: () -> Unit) {
+private fun Summary(accounts: List<Balance>, totals: Totals, day: LocalDate, view: (Wallet?) -> Unit, reports: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         accounts.forEach { row ->
@@ -278,8 +344,7 @@ private fun Summary(accounts: List<Balance>, history: List<Entry>, day: LocalDat
 
     }
     Spacer(Modifier.height(8.dp))
-    val spent = remember(history, day) { monthlyTotal(history, Kind.EXPENSE, day) }
-    val received = remember(history, day) { monthlyTotal(history, Kind.INCOME, day) }
+    val (received, spent) = totals
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         listOf(Kind.EXPENSE, Kind.INCOME).forEach { kind ->
             val spending = kind == Kind.EXPENSE
