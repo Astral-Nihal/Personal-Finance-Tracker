@@ -8,6 +8,10 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -73,19 +77,7 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
     val firstDay = Instant.ofEpochMilli(opening).atZone(india).toLocalDate()
     val valid = value != null && value > 0 && category != null && date in firstDay..today()
     val motion = LocalMotion.current
-    val threshold = with(LocalDensity.current) { 110.dp.toPx() }
-    var drag by remember { mutableFloatStateOf(0f) }
-    var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    // Keep the hit target fixed while translating the sheet underneath the finger.
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().graphicsLayer { translationY = drag }
-            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-            .navigationBarsPadding().imePadding()) {
-            Box(Modifier.align(Alignment.TopCenter).padding(top = 14.dp).size(40.dp, 5.dp)
-                .background(ink.copy(alpha = .21f), CircleShape))
-            Column(Modifier.fillMaxSize().rubberBand().padding(top = 42.dp).verticalScroll(rememberScrollState()).padding(horizontal = pageInset)
-            .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    EditorFrame(original != null, busy, close) {
             FormHeader(when {
                 draft != null -> "Review payment"
                 transfer -> "Edit transfer"
@@ -134,7 +126,7 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
                     if (!transfer) {
                         val options = categories.filter { it.type == kind && !it.excludeFromTotals }
                         var choosing by remember { mutableStateOf(false) }
-                        Column(if (motion) Modifier.animateContentSize(spring(.91f, 530f)) else Modifier) {
+                        Column(if (motion) Modifier.animateContentSize(Motion.expand()) else Modifier) {
                             BackHandler(choosing) { choosing = false }
                             Row(Modifier.fillMaxWidth().touch { choosing = !choosing }.heightIn(min = 54.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
@@ -189,7 +181,52 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
             if (original != null) Action({ confirm = true }, Modifier.fillMaxWidth(), enabled = !busy, mark = Mark.TRASH, destructive = true) {
                 Text(if (transfer) "Delete transfer" else "Delete transaction", color = MaterialTheme.colorScheme.error)
             }
+    }
+    if (picking) CalendarPrompt(date, firstDay, { picking = false }) { date = it }
+    if (confirm && original != null) Prompt(
+        onDismissRequest = { confirm = false },
+        title = { Text(if (transfer) "Delete both sides of this transfer?" else "Delete this transaction?") },
+        text = { Text("${money(original.amountPaise)} · ${original.day().format(dateFormat)}. This cannot be undone.") },
+        confirmButton = { Action({ confirm = false; submit("Deleted") { ledger.remove(original.id) } }, mark = Mark.TRASH, destructive = true) {
+            Text("Delete", color = MaterialTheme.colorScheme.error)
+        } },
+        dismissButton = { CancelAction({ confirm = false }) }
+    )
+}
+
+@Composable
+private fun EditorFrame(popup: Boolean, busy: Boolean, close: () -> Unit, form: @Composable ColumnScope.() -> Unit) {
+    val motion = LocalMotion.current
+    val spacing = Arrangement.spacedBy(12.dp)
+    if (popup) {
+        Dialog(onDismissRequest = { if (!busy) close() },
+            properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            val scale = remember(motion) { Animatable(if (motion) .94f else 1f) }
+            LaunchedEffect(scale) { if (motion) scale.animateTo(1f, Motion.settle) }
+            val maxHeight = LocalConfiguration.current.screenHeightDp.dp * .86f
+            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(.93f).heightIn(max = maxHeight)
+                .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+                .clip(glassShape).background(MaterialTheme.colorScheme.surface)
+                .verticalScroll(rememberScrollState()).padding(pageInset),
+                verticalArrangement = spacing, content = form)
         }
+        return
+    }
+
+    val scope = rememberCoroutineScope()
+    val threshold = with(LocalDensity.current) { 110.dp.toPx() }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // Keep the hit target fixed while translating the sheet underneath the finger.
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().graphicsLayer { translationY = drag }
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
+            .navigationBarsPadding().imePadding()) {
+            Box(Modifier.align(Alignment.TopCenter).padding(top = 14.dp).size(40.dp, 5.dp)
+                .background(ink.copy(alpha = .21f), CircleShape))
+            Column(Modifier.fillMaxSize().rubberBand().padding(top = 42.dp).verticalScroll(rememberScrollState()).padding(horizontal = pageInset)
+            .padding(bottom = 24.dp),
+            verticalArrangement = spacing, content = form)
         }
         fun settle() {
             if (motion) settling = scope.launch {
@@ -210,16 +247,6 @@ fun TransactionEditor(ledger: Ledger, original: Entry?, categories: List<Categor
                 }
             })
     }
-    if (picking) CalendarPrompt(date, firstDay, { picking = false }) { date = it }
-    if (confirm && original != null) Prompt(
-        onDismissRequest = { confirm = false },
-        title = { Text(if (transfer) "Delete both sides of this transfer?" else "Delete this transaction?") },
-        text = { Text("${money(original.amountPaise)} · ${original.day().format(dateFormat)}. This cannot be undone.") },
-        confirmButton = { Action({ confirm = false; submit("Deleted") { ledger.remove(original.id) } }, mark = Mark.TRASH, destructive = true) {
-            Text("Delete", color = MaterialTheme.colorScheme.error)
-        } },
-        dismissButton = { CancelAction({ confirm = false }) }
-    )
 }
 
 @Composable

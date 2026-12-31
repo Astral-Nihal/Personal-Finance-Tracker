@@ -31,6 +31,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,18 +48,28 @@ import kotlinx.coroutines.flow.map
 
 private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
 
+private fun Filter.accepts(category: Category) = !category.excludeFromTotals && when (this) {
+    Filter.ALL -> true
+    Filter.SPENT -> category.type == Kind.EXPENSE
+    Filter.RECEIVED -> category.type == Kind.INCOME
+    Filter.MOVED -> false
+}
+
 
 internal val LocalTabActive = compositionLocalOf { true }
 
 // Keep a visited tab's composition, but never measure, place or expose the
 // inactive child. A transparent layer alone would still accept input.
 @Composable
-private fun TabSlot(active: Boolean, content: @Composable () -> Unit) {
+private fun TabSlot(active: Boolean, page: Skeleton, content: @Composable () -> Unit) {
     Layout(
         modifier = if (active) Modifier else Modifier.clearAndSetSemantics {},
         content = {
             CompositionLocalProvider(LocalTabActive provides active) {
-                Box(Modifier.fillMaxSize().rubberBand()) { content() }
+                Box(Modifier.fillMaxSize().rubberBand()) {
+                    if (page == Skeleton.Review || page == Skeleton.Reports) content()
+                    else LazyPage(page, content)
+                }
             }
         }
     ) { children, constraints ->
@@ -75,12 +87,16 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     val entries by remember(ledger) {
         ledger.history().distinctUntilChanged().map(::HistorySnapshot).flowOn(Dispatchers.Default)
     }.collectAsStateWithLifecycle(null)
-    val pending by remember(ledger) { ledger.drafts() }.collectAsStateWithLifecycle(emptyList())
+    val drafts by remember(ledger) { ledger.drafts() }.collectAsStateWithLifecycle(null)
     val categories by remember(ledger) { ledger.categories() }.collectAsStateWithLifecycle(null)
-    val ready = balances != null && entries != null && categories != null
-    AnimatedVisibility(!ready, exit = if (LocalMotion.current) fadeOut(tween(160)) else ExitTransition.None) {
-        LoadingLedger()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val ready = balances != null && entries != null && categories != null && drafts != null
+    if (!ready) {
+        // The selected tab takes over the handoff once the scaffold is mounted.
+        PageSkeleton(Skeleton.entries[tab], hasPayments = !drafts.isNullOrEmpty())
+        return
     }
+    val pending = drafts ?: return
     val accounts = balances ?: return
     val history = entries ?: return
     val names = remember(categories) { categories?.associateBy { it.id } } ?: return
@@ -88,7 +104,6 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
         Accounts(ledger, accounts, smsTest)
         return
     }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
     val focus = LocalFocusManager.current
     var day by remember { mutableStateOf(today()) }
     // Drop hidden screens on ledger changes so they don't process new data offscreen.
@@ -113,11 +128,13 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     val openingAt = accounts.first().account.openingAt
     val reports = remember(history, names, openingAt, day) { ReportStore(history, names, openingAt, day) }
     var reviewing by rememberSaveable { mutableStateOf<String?>(null) }
-    val presenting = editing != null || reviewing != null
+    val popupId = editing?.takeIf { it != 0L }
+    val sheet = editing == 0L || reviewing != null
+    val presenting = popupId != null || sheet
     BackHandler(tab != 0 && !presenting) { navigate(0) }
     val motion = LocalMotion.current
     var requestedWallet by rememberSaveable { mutableStateOf<Wallet?>(null) }
-    val depth by animateFloatAsState(if (!presenting || !motion) 1f else .955f, spring(.9f, 420f), label = "Sheet depth")
+    val depth by animateFloatAsState(if (!sheet || !motion) 1f else .955f, spring(.9f, 420f), label = "Sheet depth")
     val base = if (!presenting) Modifier else Modifier.clearAndSetSemantics {}
     Scaffold(modifier = base.graphicsLayer { scaleX = depth; scaleY = depth },
         containerColor = Color.Transparent, bottomBar = {
@@ -134,7 +151,8 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
                     contentAlignment = Alignment.Center) { Glyph(Mark.PLUS, onFill(fill), 29.dp) }
         }
     }) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)
+            .swipeTabs(tab, Skeleton.entries.lastIndex, enabled = !presenting, navigate = ::navigate)) {
             for (section in 0..4) {
                 val active = tab == section
                 if (visited and (1 shl section) == 0) continue
@@ -142,7 +160,7 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
                 // collectors must still be disposed when the user leaves.
                 if (!active && (section == 3 || (section == 4 && page.value != "accounts"))) continue
                 key(section) {
-                    TabSlot(active) {
+                    TabSlot(active, Skeleton.entries[section]) {
                         states.SaveableStateProvider(section) {
                             when (section) {
                                 4 -> Accounts(ledger, accounts, smsTest, page)
@@ -170,13 +188,18 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
     LaunchedEffect(confirmation) {
         if (confirmation != null) { delay(1150); confirmation = null }
     }
-    val id = editing
-    AnimatedVisibility(presenting, enter = if (motion) fadeIn(tween(150)) else EnterTransition.None,
+    if (popupId != null) key(popupId) {
+        // Keep the original stable while a save or deletion updates the Room flow.
+        val original = remember { history.byId[popupId] }
+        if (original == null) LaunchedEffect(Unit) { editing = null }
+        else TransactionEditor(ledger, original, names.values.toList(), openingAt,
+            onSuccess = { confirmation = it }) { editing = null }
+    }
+    AnimatedVisibility(sheet, enter = if (motion) fadeIn(tween(150)) else EnterTransition.None,
         exit = if (motion) fadeOut(tween(230)) else ExitTransition.None) {
-        val key = remember { id }
-        val entry = remember { key?.let(history.byId::get) }
-        val draft = remember { pending.find { it.token == reviewing } }
-        if (key != 0L && entry == null && draft == null) {
+        val token = remember { reviewing }
+        val draft = remember { pending.find { it.token == token } }
+        if (token != null && draft == null) {
             LaunchedEffect(Unit) { editing = null; reviewing = null }
         } else {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .34f))
@@ -186,7 +209,7 @@ fun Tracker(ledger: Ledger, smsTest: @Composable () -> Unit) {
                     exit = if (motion) slideOutVertically(tween(230)) { it } else ExitTransition.None
                 ).statusBarsPadding().padding(top = 16.dp).fillMaxSize()
                 ) {
-                    TransactionEditor(ledger, entry, names.values.toList(), accounts.first().account.openingAt, draft,
+                    TransactionEditor(ledger, null, names.values.toList(), openingAt, draft,
                         onSuccess = { confirmation = it }) {
                         editing = null
                         reviewing = null
@@ -257,17 +280,25 @@ private fun Feed(home: Boolean, accounts: List<Balance>, history: HistorySnapsho
             item {
                 HistorySearch(search) { search = it }
                 Spacer(Modifier.height(12.dp))
-                SliderTabs(Filter.entries.map { it.label }, type.ordinal, { type = Filter.entries[it] })
+                SliderTabs(Filter.entries.map { it.label }, type.ordinal, {
+                    type = Filter.entries[it]
+                    if (names.values.none { it.name == category && type.accepts(it) }) category = null
+                })
                 Spacer(Modifier.height(8.dp))
-                val options = names.values.filterNot { it.excludeFromTotals }
-                InlineMenus(
-                    MenuChoice(wallet?.label ?: "Account", listOf(null) + Wallet.entries, wallet,
-                        { it?.label ?: "All accounts" }) { wallet = it },
-                    MenuChoice(month?.format(monthFormat) ?: "Month", listOf(null) + months, month,
-                        { it?.format(monthFormat) ?: "All months" }) { month = it },
-                    MenuChoice(names[category]?.name ?: "Category", listOf(null) + options, names[category],
-                        { if (it == null) "All categories" else "${it.name} · ${it.type.name.lowercase()}" }) { category = it?.id }
-                )
+                val accountMenu = MenuChoice(wallet?.label ?: "Account", listOf(null) + Wallet.entries, wallet,
+                    { it?.label ?: "All accounts" }) { wallet = it }
+                val monthMenu = MenuChoice(month?.format(monthFormat) ?: "Month", listOf(null) + months, month,
+                    { it?.format(monthFormat) ?: "All months" }) { month = it }
+                if (type == Filter.MOVED) {
+                    InlineMenus(accountMenu, monthMenu)
+                } else {
+                    val options = remember(names, type) {
+                        names.values.filter(type::accepts).map { it.name }.distinct()
+                    }
+                    InlineMenus(accountMenu, monthMenu,
+                        MenuChoice(category ?: "Category", listOf(null) + options, category,
+                            { it ?: "All categories" }) { category = it })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (shown == null) "" else if (shown.size == 1) "1 transaction" else "${shown.size} transactions",
                         Modifier.weight(1f), color = muted)
@@ -277,7 +308,10 @@ private fun Feed(home: Boolean, accounts: List<Balance>, history: HistorySnapsho
                 }
             }
         }
-        if (shown == null) return@LazyColumn
+        if (shown == null) {
+            item { SkeletonRows() }
+            return@LazyColumn
+        }
         if (shown.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(vertical = 30.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -302,11 +336,21 @@ private fun HistorySearch(search: String, change: (String) -> Unit) {
     val focus = LocalFocusManager.current
     val request = remember { FocusRequester() }
     val expanded = focused || search.isNotEmpty()
+    val motion = LocalMotion.current
     val width by animateFloatAsState(if (expanded) 1f else .46f,
-        if (LocalMotion.current) spring(.93f, 540f) else snap(), label = "Search width")
+        if (motion) Motion.expand() else snap(), label = "Search width")
+    val fullHint by remember { derivedStateOf { width > .90f } }
+    val showTitle by remember { derivedStateOf { width < .59f } }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-        if (!expanded && width < .54f) Box(Modifier.fillMaxWidth(.50f)) { Heading("History") }
-        Row(Modifier.align(Alignment.CenterEnd).fillMaxWidth(width.coerceIn(.46f, 1f))
+        if (showTitle) Box(Modifier.fillMaxWidth(.50f).graphicsLayer {
+            alpha = ((.59f - width) / .13f).coerceIn(0f, 1f)
+            translationX = (alpha - 1f) * 10.dp.toPx()
+        }) { Heading("History") }
+        Row(Modifier.align(Alignment.CenterEnd).layout { child, bounds ->
+            val w = (bounds.maxWidth * width.coerceIn(.46f, 1f)).roundToInt()
+            val field = child.measure(bounds.copy(minWidth = w, maxWidth = w))
+            layout(w, field.height) { field.place(0, 0) }
+        }
             .glass(CircleShape).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.touch("Focus search") { request.requestFocus() }) { Glyph(Mark.SEARCH, muted, 19.dp) }
             BasicTextField(search, change, Modifier.focusRequester(request).weight(1f).padding(horizontal = 8.dp)
@@ -315,7 +359,7 @@ private fun HistorySearch(search: String, change: (String) -> Unit) {
                 cursorBrush = SolidColor(actionColor), textStyle = MaterialTheme.typography.bodyLarge.copy(color = ink),
                 decorationBox = { field ->
                     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                        if (search.isEmpty()) Text(if (width > .90f) "Payee, note or amount" else "Search",
+                        if (search.isEmpty()) Text(if (fullHint) "Payee, note or amount" else "Search",
                             maxLines = 1, color = muted)
                         field()
                     }
@@ -349,13 +393,14 @@ private fun Summary(accounts: List<Balance>, totals: Totals, day: LocalDate, vie
         listOf(Kind.EXPENSE, Kind.INCOME).forEach { kind ->
             val spending = kind == Kind.EXPENSE
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(34.dp).background((if (spending) palette.main else palette.accent)
+                Box(Modifier.size(34.dp).background((if (spending) expenseText else incomeText)
                     .copy(alpha = .23f), CircleShape), contentAlignment = Alignment.Center) {
                     Glyph(if (spending) Mark.OUT else Mark.IN, sizeDp = 17.dp)
                 }
                 Column(Modifier.padding(start = 9.dp)) {
                     Text(if (spending) "Spent" else "Received", style = MaterialTheme.typography.bodySmall, color = muted)
-                    ChangingAmount(money(if (spending) spent else received), MaterialTheme.typography.titleMedium)
+                    ChangingAmount(money(if (spending) spent else received), MaterialTheme.typography.titleMedium,
+                        if (spending) expenseText else incomeText)
                 }
             }
         }
@@ -420,8 +465,8 @@ internal fun TransactionRow(e: Entry, category: String, edit: () -> Unit) {
         "Salary" -> Mark.WORK
         else -> if (expense) Mark.OUT else Mark.IN
     }
-    val tint = if (transfer) palette.light else if (expense) palette.main else palette.accent
-    Row(Modifier.fillMaxWidth().touch(action = edit).padding(vertical = 3.dp),
+    val tint = if (transfer) ink else if (expense) expenseText else incomeText
+    Row(Modifier.fillMaxWidth().transactionPress(edit).padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(46.dp).background(tint.copy(alpha = if (night) .24f else .14f), CircleShape),
             contentAlignment = Alignment.Center) { Glyph(mark) }
@@ -432,7 +477,7 @@ internal fun TransactionRow(e: Entry, category: String, edit: () -> Unit) {
         }
         Column(horizontalAlignment = Alignment.End) {
             Text((if (transfer) "" else if (expense) "−" else "+") + money(e.amountPaise),
-                color = if (!expense && !transfer) actionColor else ink, fontWeight = FontWeight.SemiBold)
+                color = tint, fontWeight = FontWeight.SemiBold)
             Text(e.day().format(dateFormat), color = muted, style = MaterialTheme.typography.bodySmall)
         }
     }

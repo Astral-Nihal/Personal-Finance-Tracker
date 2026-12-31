@@ -25,6 +25,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -35,6 +36,9 @@ fun SmsResult.Reason.explanation() = when (this) {
     SmsResult.Reason.REFERENCE -> "Missing or invalid RRN. Check History for duplicates."
     SmsResult.Reason.BALANCE -> "The available balance could not be verified."
 }
+
+// No settings row is a valid result for a new account. Only a missing emission is loading.
+private data class ImportSettings(val value: SmsSettings?)
 
 // History contains just the source leg for each transfer.
 fun SmsDraft.expectedBalance(bank: Account, history: List<Entry>) =
@@ -52,7 +56,9 @@ fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
             }
         }
     }
-    val settings by remember(ledger) { ledger.settings() }.collectAsStateWithLifecycle(null)
+    val settings by remember(ledger) { ledger.settings().map(::ImportSettings) }.collectAsStateWithLifecycle(null)
+    LoadingHandoff(settings == null, Skeleton.Review, hasPayments = pending.isNotEmpty())
+    val loaded = settings ?: return
     var discard by remember { mutableStateOf<SmsDraft?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -79,7 +85,7 @@ fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(pageInset),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Heading("Review") }
-        item { ImportControls(ledger, settings, bank.openingAt, scanning, scanStatus, ::scan) }
+        item { ImportControls(ledger, loaded.value, bank.openingAt, scanning, scanStatus, ::scan) }
         item {
             Text("Pending payments · ${pending.size}", style = MaterialTheme.typography.titleLarge)
             Text(if (pending.isEmpty()) "No payments waiting for review."
@@ -91,7 +97,9 @@ fun ReviewScreen(ledger: Ledger, bank: Account, pending: List<SmsDraft>,
                     val received = draft.type == Kind.INCOME
                     Text(if (received) "Received from" else "Sent to", color = ink)
                     Text(draft.payee ?: "Unknown party", style = MaterialTheme.typography.titleMedium)
-                    Text(draft.amount?.let { money(it) } ?: "Check amount", style = MaterialTheme.typography.headlineSmall)
+                    Text(draft.amount?.let { (if (received) "+" else "−") + money(it) } ?: "Check amount",
+                        color = if (draft.amount == null) ink else if (received) incomeText else expenseText,
+                        style = MaterialTheme.typography.headlineSmall)
                     val date = Instant.ofEpochMilli(draft.timestamp).atZone(india)
                     Text(date.format(DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a", Locale.ENGLISH)))
                     draft.ref?.let { Text("RRN $it") }
@@ -129,7 +137,9 @@ private fun ImportControls(ledger: Ledger, settings: SmsSettings?, opening: Long
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var suffix by rememberSaveable(settings?.suffix) { mutableStateOf(settings?.suffix.orEmpty()) }
-    var permission by remember { mutableStateOf(false) }
+    var permission by remember(context) {
+        mutableStateOf(context.checkSelfPermission(RECEIVE_SMS) == PERMISSION_GRANTED)
+    }
     LifecycleResumeEffect(Unit) {
         permission = context.checkSelfPermission(RECEIVE_SMS) == PERMISSION_GRANTED
         onPauseOrDispose {}

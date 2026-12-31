@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -55,7 +54,19 @@ internal val palettes = listOf(
 private val defaultPalette = palettes.first { it.name == "Deep Cobalt" }
 internal enum class Mode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
+// Main and accent can both be green. Tint stable money colors with the theme's
+// surface tone so changing palettes never reverses the meaning of a sign.
+internal fun Palette.amountColor(kind: Kind, darkMode: Boolean): Color {
+    val base = when (kind) {
+        Kind.INCOME -> if (darkMode) Color(0xFF68F0AC) else Color(0xFF00643C)
+        Kind.EXPENSE -> if (darkMode) Color(0xFFFFAAA6) else Color(0xFFAA203A)
+    }
+    return lerp(base, if (darkMode) light else dark, .18f)
+}
+
 private data class Appearance(
+    val income: Color,
+    val expense: Color,
     val colors: Palette,
     val mode: Mode,
     val dark: Boolean,
@@ -68,6 +79,8 @@ private data class Appearance(
 private val LocalAppearance = staticCompositionLocalOf<Appearance> { error("Missing GlassTheme") }
 internal val palette: Palette @Composable get() = LocalAppearance.current.colors
 internal val night: Boolean @Composable get() = LocalAppearance.current.dark
+internal val incomeText: Color @Composable get() = LocalAppearance.current.income
+internal val expenseText: Color @Composable get() = LocalAppearance.current.expense
 internal val ink: Color @Composable get() = MaterialTheme.colorScheme.onSurface
 internal val muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 internal val actionColor: Color @Composable get() = MaterialTheme.colorScheme.primary
@@ -124,7 +137,7 @@ internal fun GlassTheme(p: Palette, mode: Mode, choose: (Palette) -> Unit, setMo
     }
     val motion = systemMotion && !reduce
     val dark = mode == Mode.DARK || (mode == Mode.SYSTEM && isSystemInDarkTheme())
-    val base by animateColorAsState(if (dark) p.dark else p.light, tween(if (motion) 240 else 0), label = "Canvas")
+    val base by animateColorAsState(if (dark) p.dark else p.light, Motion.focus(motion), label = "Canvas")
     val shade = if (dark) Color.Black else Color.White
     val text = if (dark) Color(0xFFF6F9FF) else lerp(p.dark, Color.Black, .62f)
     val panel = lerp(if (dark) p.dark else p.light, shade, if (dark) .60f else .93f)
@@ -137,7 +150,9 @@ internal fun GlassTheme(p: Palette, mode: Mode, choose: (Palette) -> Unit, setMo
         surfaceVariant = panel, onSurfaceVariant = text.copy(alpha = .78f), outline = text.copy(alpha = .42f),
         outlineVariant = text.copy(alpha = .16f), inverseSurface = text, inverseOnSurface = panel, inversePrimary = base
     )
-    CompositionLocalProvider(LocalAppearance provides Appearance(p, mode, dark, choose, setMode, reduce, setReduce),
+    val income = remember(p, dark) { p.amountColor(Kind.INCOME, dark) }
+    val expense = remember(p, dark) { p.amountColor(Kind.EXPENSE, dark) }
+    CompositionLocalProvider(LocalAppearance provides Appearance(income, expense, p, mode, dark, choose, setMode, reduce, setReduce),
         LocalMotion provides motion,
         LocalOverscrollFactory provides null,
         LocalContentColor provides text) {
@@ -202,7 +217,7 @@ internal fun GlassButton(onClick: () -> Unit, modifier: Modifier = Modifier, ena
 @Composable
 internal fun ChoiceChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
     val fill by animateColorAsState(if (selected) actionColor else ink.copy(alpha = .06f),
-        androidx.compose.animation.core.tween(if (LocalMotion.current) 160 else 0), label = "Filter")
+        Motion.focus(LocalMotion.current), label = "Filter")
     BareAction(onClick, modifier.semantics { this.selected = selected },
         enabled, if (selected) onFill(actionColor) else ink, surface = Modifier.background(fill, fieldShape)) { label() }
 }

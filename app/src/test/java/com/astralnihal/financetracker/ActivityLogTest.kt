@@ -20,9 +20,21 @@ class ActivityLogTest {
         assertEquals("₹1,23,456.78", money(12345678L))
     }
 
+    @Test fun sharedCategoryNameRespectsTheTypeFilter() {
+        val names = mapOf("out" to Category("out", "Other", Kind.EXPENSE),
+            "in" to Category("in", "Other", Kind.INCOME))
+        val expense = food.copy(categoryId = "out")
+        val received = income.copy(categoryId = "in")
+        val entries = listOf(expense, received, food, transfer)
+        val other = HistoryFilter(categoryName = "Other")
+        assertEquals(listOf(expense, received), other.apply(entries, names))
+        assertEquals(listOf(expense), other.copy(type = Filter.SPENT).apply(entries, names))
+        assertEquals(listOf(received), other.copy(type = Filter.RECEIVED).apply(entries, names))
+    }
+
     @Test fun historyCombinesFilters() {
         for (term in listOf("LUNCH", "cafe", "meals", "25.00")) {
-            val filter = HistoryFilter(term, Filter.SPENT, Wallet.CASH, "food", day)
+            val filter = HistoryFilter(term, Filter.SPENT, Wallet.CASH, "Meals", day)
             assertEquals(listOf(food), filter.apply(rows, categories))
         }
         assertEquals(listOf(income), HistoryFilter(type = Filter.RECEIVED).apply(rows, categories))

@@ -1,7 +1,6 @@
 package com.astralnihal.financetracker
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
@@ -66,7 +65,7 @@ internal fun DailyFlow(days: List<Pair<LocalDate, Totals>>, incoming: Color, out
                     val track = muted.copy(alpha = .09f)
                     val tint = actionColor
                     val highlight by animateFloatAsState(if (active) .12f else 0f,
-                        tween(if (LocalMotion.current) 125 else 0), label = "Selected day")
+                        Motion.focus(LocalMotion.current), label = "Selected day")
                     Column(Modifier.weight(1f, fill = false).widthIn(max = 52.dp).fillMaxWidth()
                         .drawBehind { drawRoundRect(tint.copy(alpha = highlight), cornerRadius = CornerRadius(14.dp.toPx())) }
                         .touch { index = start + offset }.semantics {
@@ -108,6 +107,6 @@ private fun RowScope.FlowValue(title: String, color: Color, value: String) {
             Spacer(Modifier.size(8.dp).background(color, CircleShape))
             Text("  $title", style = MaterialTheme.typography.labelMedium, color = muted)
         }
-        Text(value, style = MaterialTheme.typography.titleMedium)
+        Text(value, style = MaterialTheme.typography.titleMedium, color = color)
     }
 }

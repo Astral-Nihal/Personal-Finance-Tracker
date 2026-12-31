@@ -3,11 +3,15 @@ package com.astralnihal.financetracker
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import kotlinx.coroutines.flow.filterIsInstance
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -34,6 +38,18 @@ import androidx.compose.ui.unit.*
 
 internal val LocalMotion = compositionLocalOf { true }
 
+// Keep color and size changes monotonic. Give direct manipulation a softer release.
+internal object Motion {
+    val press = spring<Float>(.95f, 2400f, .004f)
+    val release = spring<Float>(.78f, 900f, .005f)
+    // A hundredth of a tab is already under one dp on a phone.
+    val glide = spring<Float>(.92f, 940f, .01f)
+    val settle = spring<Float>(.85f, 530f, .002f)
+    fun <T> focus(enabled: Boolean): FiniteAnimationSpec<T> =
+        if (enabled) spring(1f, 1050f) else snap()
+    fun <T> expand(): SpringSpec<T> = spring(.98f, 590f)
+}
+
 // A null interaction source lets Compose create the indication lazily on first
 // input. Idle rows need neither an animation coroutine nor their own GPU layer.
 private data class PressIndication(val depth: Float) : IndicationNodeFactory {
@@ -46,10 +62,16 @@ private class PressNode(private val source: InteractionSource, private val depth
 
     override fun onAttach() {
         coroutineScope.launch {
-            source.interactions.filterIsInstance<PressInteraction>().collectLatest { event ->
-                val pressed = event is PressInteraction.Press
-                factor.animateTo(if (pressed) depth else 1f,
-                    spring(dampingRatio = .82f, stiffness = if (pressed) 1800f else 580f))
+            source.interactions.filterIsInstance<PressInteraction>().collect { event ->
+                // Let Animatable interrupt the previous spring with its current velocity.
+                launch {
+                    val pressed = event is PressInteraction.Press
+                    // Scroll containers can dispatch a quick press and release in one frame.
+                    val impulse = event is PressInteraction.Release && factor.value >= .999f
+                    factor.animateTo(if (pressed) depth else 1f,
+                        if (pressed) Motion.press else Motion.release,
+                        initialVelocity = if (impulse) (depth - 1f) * 42f else factor.velocity)
+                }
             }
         }
     }
@@ -60,7 +82,8 @@ private class PressNode(private val source: InteractionSource, private val depth
     }
 }
 
-private val regularPress = PressIndication(.96f)
+private val regularPress = PressIndication(.965f)
+private val rowPress = PressIndication(.982f)
 private val tabPress = PressIndication(.90f)
 
 @Composable
@@ -70,6 +93,10 @@ internal fun pressIndication(tab: Boolean = false): IndicationNodeFactory? =
 @Composable
 internal fun Modifier.touch(label: String? = null, action: () -> Unit): Modifier =
     clickable(null, pressIndication(), role = Role.Button, onClickLabel = label, onClick = action)
+
+@Composable
+internal fun Modifier.transactionPress(action: () -> Unit): Modifier =
+    clickable(null, if (LocalMotion.current) rowPress else null, role = Role.Button, onClick = action)
 
 @Composable
 internal fun ChangingAmount(value: String, style: TextStyle, color: Color = ink) {
@@ -84,12 +111,12 @@ internal fun ChangingAmount(value: String, style: TextStyle, color: Color = ink)
         if (previous != value) {
             previous = value
             reveal.snapTo(0f)
-            reveal.animateTo(1f, tween(180, easing = LinearOutSlowInEasing))
+            reveal.animateTo(1f, Motion.settle)
         }
     }
     Text(value, style = style, color = color, modifier = Modifier.graphicsLayer {
         translationY = (1f - reveal.value) * 6.dp.toPx()
-        alpha = .58f + .42f * reveal.value
+        alpha = .58f + .42f * reveal.value.coerceIn(0f, 1f)
     })
 }
 
@@ -141,15 +168,31 @@ internal fun Glyph(mark: Mark, color: Color = ink, sizeDp: Dp = 22.dp) {
 internal fun SliderTabs(labels: List<String>, selected: Int, change: (Int) -> Unit,
                         marks: List<Mark>? = null, pending: Int = 0) {
     val dock = marks != null
-    val position by animateFloatAsState(selected.toFloat(),
-        animationSpec = if (LocalMotion.current) spring(.92f, 720f) else snap(), label = "Selection")
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    val motion = LocalMotion.current
+    val position = remember(labels.size, motion) { Animatable(selected.toFloat()) }
+    val target by rememberUpdatedState(selected)
+    LaunchedEffect(position) {
+        if (motion) snapshotFlow { target }.collect { index ->
+            if (position.targetValue != index.toFloat()) {
+                launch { position.animateTo(index.toFloat(), Motion.glide) }
+            }
+        }
+    }
     val shape = RoundedCornerShape(if (dock) 30.dp else 18.dp)
     val selectedColor = if (night) Color.White.copy(alpha = .16f) else Color.White.copy(alpha = .96f)
     Box(Modifier.fillMaxWidth().glass(shape, if (dock) Color.Transparent else ink.copy(alpha = .075f)).padding(4.dp)) {
         Box(Modifier.matchParentSize()) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(1f / labels.size)
-                .graphicsLayer { translationX = position * size.width
-                    scaleX = 1f + kotlin.math.abs(position - selected).coerceAtMost(1f) * .14f }
+                .graphicsLayer {
+                    val index = if (motion) position.value else selected.toFloat()
+                    val speed = if (motion) (kotlin.math.abs(position.velocity) / 24f).coerceAtMost(1f) else 0f
+                    val stretch = minOf(speed * .16f, 2f * index, 2f * (labels.lastIndex - index)).coerceAtLeast(0f)
+                    translationX = index.coerceIn(0f, labels.lastIndex.toFloat()) * size.width *
+                        if (rtl) -1f else 1f
+                    scaleX = 1f + stretch
+                    scaleY = 1f - stretch * .30f
+                }
                 .background(selectedColor, shape).border(.8.dp, Color.White.copy(alpha = .32f), shape))
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -157,7 +200,9 @@ internal fun SliderTabs(labels: List<String>, selected: Int, change: (Int) -> Un
                 val active = i == selected
                 val tint = if (active) actionColor else muted
                 Column(Modifier.weight(1f)
-                    .selectable(active, null, indication = pressIndication(tab = true), role = if (dock) Role.Tab else Role.RadioButton) { change(i) }
+                    .selectable(active, null, indication = pressIndication(tab = true), role = if (dock) Role.Tab else Role.RadioButton) {
+                        change(i)
+                    }
                     .heightIn(min = if (dock) 54.dp else 40.dp).padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     if (marks != null) {
@@ -189,10 +234,16 @@ internal fun Hairline(modifier: Modifier = Modifier, color: Color = ink.copy(alp
 internal fun MorphGlyph(mark: Mark, color: Color) {
     if (!LocalMotion.current) return Glyph(mark, color, 18.dp)
     AnimatedContent(mark, transitionSpec = {
-        fadeIn(tween(170)) togetherWith fadeOut(tween(125))
+        (fadeIn(Motion.focus(true)) togetherWith fadeOut(Motion.focus(true))).using(null)
     }, label = "Icon") { icon ->
-        val blur by transition.animateDp(label = "Soft edge") { if (it == EnterExitState.Visible) 0.dp else 5.dp }
-        Box(Modifier.blur(blur, BlurredEdgeTreatment.Unbounded)) { Glyph(icon, color, 18.dp) }
+        val softness by transition.animateFloat(transitionSpec = { Motion.focus(true) }, label = "Soft edge") {
+            if (it == EnterExitState.Visible) 0f else 1f
+        }
+        Box(Modifier.graphicsLayer {
+            val radius = 3.dp.toPx() * softness
+            renderEffect = if (android.os.Build.VERSION.SDK_INT >= 31 && radius > .5f)
+                BlurEffect(radius, radius, TileMode.Decal) else null
+        }) { Glyph(icon, color, 18.dp) }
     }
 }
 
@@ -200,14 +251,69 @@ internal fun MorphGlyph(mark: Mark, color: Color) {
 internal fun Modifier.maskedEntrance(): Modifier {
     if (!LocalMotion.current) return this
     val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(245, easing = LinearOutSlowInEasing)) }
+    LaunchedEffect(Unit) { reveal.animateTo(1f, Motion.expand()) }
+    val mask = remember { Path() }
     return drawWithContent {
         val t = reveal.value
         if (t == 1f) drawContent() else {
-            val mask = Path().apply { addOval(androidx.compose.ui.geometry.Rect(center, size.maxDimension * .72f * t)) }
+            mask.reset()
+            mask.addOval(androidx.compose.ui.geometry.Rect(center, size.maxDimension * .72f * t))
             clipPath(mask) { this@drawWithContent.drawContent() }
         }
     }
+}
+
+// Observe only horizontal drags beyond touch slop. Vertical lists and text fields
+// keep their own gestures, and a cancelled swipe never commits a tab change.
+@Composable
+internal fun Modifier.swipeTabs(tab: Int, last: Int, enabled: Boolean, navigate: (Int) -> Unit): Modifier {
+    val motion = LocalMotion.current
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    val change by rememberUpdatedState(navigate)
+    val scope = rememberCoroutineScope()
+    var offset by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun settle() {
+        settling?.cancel()
+        if (offset != 0f) settling = scope.launch {
+            animate(offset, 0f, animationSpec = spring(.93f, 680f, .5f)) { x, _ -> offset = x }
+        }
+    }
+    return clipToBounds().pointerInput(tab, last, enabled, motion, rtl) {
+        if (!enabled) return@pointerInput
+        val velocity = VelocityTracker()
+        var distance = 0f
+        val direction = if (rtl) -1 else 1
+        fun destination() = tab + if (distance < 0f) direction else -direction
+        detectHorizontalDragGestures(
+            onDragStart = {
+                settling?.cancel()
+                distance = 0f
+                velocity.resetTracking()
+            },
+            onDragCancel = { settle() },
+            onDragEnd = {
+                val speed = velocity.calculateVelocity().x
+                val far = kotlin.math.abs(distance) >= size.width * .22f
+                val flick = kotlin.math.abs(distance) >= 24.dp.toPx() &&
+                    kotlin.math.abs(speed) >= 700.dp.toPx() && speed * distance > 0f
+                val next = destination()
+                if ((far || flick) && next in 0..last) {
+                    if (motion) offset = if (distance < 0f) size.width * .16f else -size.width * .16f
+                    change(next)
+                }
+                settle()
+            }
+        ) { event, dx ->
+            event.consume()
+            distance += dx
+            velocity.addPosition(event.uptimeMillis, Offset(distance, 0f))
+            if (motion) {
+                val resistance = if (destination() in 0..last) .45f else .1f
+                offset = distance.coerceIn(-size.width.toFloat(), size.width.toFloat()) * resistance
+            }
+        }
+    }.graphicsLayer { translationX = if (motion) offset else 0f }
 }
 
 @Composable
@@ -236,7 +342,7 @@ internal fun Modifier.rubberBand(): Modifier {
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (drag != 0f) {
                     rebound?.cancel()
-                    rebound = scope.launch { animate(drag, 0f, animationSpec = spring(.79f, 420f)) { y, _ -> drag = y } }
+                    rebound = scope.launch { animate(drag, 0f, animationSpec = Motion.settle) { y, _ -> drag = y } }
                 }
                 return Velocity.Zero
             }
@@ -245,21 +351,34 @@ internal fun Modifier.rubberBand(): Modifier {
     return clipToBounds().graphicsLayer { translationY = drag }.nestedScroll(connection)
 }
 
+internal enum class Skeleton { Home, History, Reports, Review, Accounts }
+
+// Defer heavy first composition until the navigation bar and placeholder can draw.
+// Retained tabs stay ready. Reports and Review have their own asynchronous data gates.
 @Composable
-internal fun LoadingLedger() {
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        listOf(.35f, .64f, 1f, 1f, .48f, 1f, 1f, 1f).forEachIndexed { i, width ->
-            Spacer(Modifier.fillMaxWidth(width).height(listOf(18, 44, 132, 108, 26, 58, 58, 58)[i].dp)
-                .background(ink.copy(alpha = .075f), glassShape))
-        }
-    }
+internal fun LazyPage(page: Skeleton, content: @Composable () -> Unit) {
+    var mounted by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { withFrameNanos { mounted = true } }
+    LoadingHandoff(!mounted, page)
+    if (mounted) content()
+}
+
+@Composable
+internal fun LoadingHandoff(loading: Boolean, page: Skeleton, yearly: Boolean = false, hasPayments: Boolean = false) {
+    val motion = LocalMotion.current
+    AnimatedVisibility(loading,
+        enter = if (motion) fadeIn(Motion.focus(true)) else EnterTransition.None,
+        exit = if (motion) fadeOut(Motion.focus(true)) else ExitTransition.None
+    ) { PageSkeleton(page, yearly, hasPayments) }
 }
 
 @Composable
 internal fun Confirmation(message: String) {
     val motion = LocalMotion.current
-    val pulse = remember { Animatable(if (motion) .7f else 1f) }
-    LaunchedEffect(Unit) { pulse.animateTo(1f, spring(.48f, 530f)) }
+    val haptics = LocalHapticFeedback.current
+    val pulse = remember(message, motion) { Animatable(if (motion) .84f else 1f) }
+    LaunchedEffect(message) { haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
+    LaunchedEffect(pulse) { if (motion) pulse.animateTo(1f, Motion.release) }
     Row(Modifier.graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
         .background(ink, CircleShape).padding(horizontal = 16.dp, vertical = 12.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {

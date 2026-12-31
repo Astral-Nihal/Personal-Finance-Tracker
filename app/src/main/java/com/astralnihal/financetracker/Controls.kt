@@ -24,6 +24,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.*
@@ -94,7 +98,7 @@ internal fun SoftField(value: String, change: (String) -> Unit, modifier: Modifi
         isError -> MaterialTheme.colorScheme.error
         active -> actionColor
         else -> muted
-    }, tween(if (LocalMotion.current) 140 else 0), label = "Field focus")
+    }, Motion.focus(LocalMotion.current), label = "Field focus")
     BasicTextField(value, change, modifier.fillMaxWidth().onFocusChanged { active = it.isFocused }
         .glass(fieldShape, tint.copy(alpha = .045f))
         .border(1.dp, tint.copy(alpha = if (active || isError) .72f else .09f), fieldShape)
@@ -116,18 +120,30 @@ internal fun SquashSwitch(checked: Boolean, change: (Boolean) -> Unit, modifier:
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val motion = LocalMotion.current
-    val x by animateFloatAsState(if (checked) 1f else 0f, if (motion) spring(.78f, 610f) else snap(), label = "Thumb")
-    val squeeze by animateFloatAsState(if (pressed && motion) 1f else 0f, spring(.76f, 800f), label = "Squash")
+    val haptics = LocalHapticFeedback.current
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val x by animateFloatAsState(if (checked) 1f else 0f, if (motion) Motion.settle else snap(), label = "Thumb")
+    val squeeze by animateFloatAsState(if (pressed) 1f else 0f,
+        if (!motion) snap() else if (pressed) Motion.press else Motion.release, label = "Squash")
     val off = ink.copy(alpha = .19f)
     val on = actionColor
-    Box(modifier.toggleable(checked, source, null, role = Role.Switch, onValueChange = change)
+    Box(modifier.toggleable(checked, source, null, role = Role.Switch) {
+        haptics.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+        change(it)
+    }
         .height(48.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(54.dp, 32.dp).background(lerp(off, on, x.coerceIn(0f, 1f)), CircleShape).padding(4.dp)) {
+        Box(Modifier.size(54.dp, 32.dp).drawBehind {
+            val radius = size.height / 2
+            drawRoundRect(lerp(off, on, x.coerceIn(0f, 1f)),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
+        }.padding(4.dp)) {
             Box(Modifier.size(24.dp).graphicsLayer {
-                translationX = 22.dp.toPx() * x
-                transformOrigin = TransformOrigin(x.coerceIn(0f, 1f), .5f)
-                scaleX = 1f + squeeze * .32f
-                scaleY = 1f - squeeze * .14f
+                val t = x.coerceIn(0f, 1f)
+                val squash = if (motion) maxOf(squeeze, 2.4f * t * (1f - t)) else 0f
+                translationX = 22.dp.toPx() * x * if (rtl) -1 else 1
+                transformOrigin = TransformOrigin(if (rtl) 1f - t else t, .5f)
+                scaleX = 1f + squash * .28f
+                scaleY = 1f - squash * .12f
             }.background(if (checked) onFill(on) else Color.White, CircleShape))
         }
     }
@@ -156,11 +172,11 @@ internal class MenuChoice<T>(
     val label: (T) -> String, val choose: (T) -> Unit
 ) {
     @Composable
-    fun Rows(close: () -> Unit) {
+    fun Rows(enabled: Boolean, close: () -> Unit) {
         options.forEach { option ->
             val active = current == option
             Row(Modifier.fillMaxWidth().background(if (active) actionColor.copy(alpha = .10f) else Color.Transparent, fieldShape)
-                .touch { close(); choose(option) }.semantics { selected = active }
+                .clickable(null, pressIndication(), enabled, role = Role.Button) { close(); choose(option) }.semantics { selected = active }
                 .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(label(option), Modifier.weight(1f), color = if (active) actionColor else ink,
@@ -197,13 +213,21 @@ internal fun InlineMenus(vararg menus: MenuChoice<*>) {
         }
         val motion = LocalMotion.current
         // Keep choices in the existing scroll hierarchy. Limit long month and year lists.
-        Column(if (motion) Modifier.animateContentSize(tween(170, easing = LinearOutSlowInEasing)) else Modifier) {
-            menus.getOrNull(open)?.let { menu ->
-                key(open) {
-                    Column(Modifier.fillMaxWidth().padding(top = 6.dp).glass(fieldShape)
-                        .heightIn(max = 244.dp).padding(5.dp).verticalScroll(rememberScrollState())) {
-                        menu.Rows { open = -1 }
-                    }
+        var last by remember(menus.size) { mutableIntStateOf(0) }
+        if (open >= 0 && last != open) SideEffect { last = open }
+        val showing = visible && open >= 0
+        AnimatedVisibility(showing,
+            enter = if (motion) expandVertically(Motion.expand(), Alignment.Top) +
+                fadeIn(Motion.focus(true)) else EnterTransition.None,
+            exit = if (motion && visible) shrinkVertically(Motion.expand(), Alignment.Top) +
+                fadeOut(Motion.focus(true)) else ExitTransition.None
+        ) {
+            val index = if (showing) open else last
+            key(index) {
+                val interactive = if (showing) Modifier else Modifier.clearAndSetSemantics {}
+                Column(interactive.fillMaxWidth().padding(top = 6.dp).glass(fieldShape)
+                    .heightIn(max = 244.dp).padding(5.dp).verticalScroll(rememberScrollState())) {
+                    menus.getOrNull(index)?.Rows(showing) { open = -1 }
                 }
             }
         }
@@ -310,27 +334,34 @@ internal fun HoldToConfirm(label: String, confirm: () -> Unit) {
     val current by rememberUpdatedState(confirm)
     val progress = remember { Animatable(0f) }
     val danger = MaterialTheme.colorScheme.error
-    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
     val motion = LocalMotion.current
     Box(Modifier.clip(fieldShape).background(danger.copy(alpha = .10f)).semantics(mergeDescendants = true) {
         role = Role.Button
         onClick(label) { current(); true }
     }.pointerInput(motion) {
         detectTapGestures(onPress = {
-            val fill = scope.launch {
-                progress.snapTo(0f)
-                if (motion) progress.animateTo(1f, tween(750, easing = LinearEasing))
-                else progress.snapTo(.25f)
+            kotlinx.coroutines.coroutineScope {
+                val fill = launch {
+                    progress.snapTo(0f)
+                    if (motion) progress.animateTo(1f, tween(750, easing = LinearEasing))
+                    else progress.snapTo(.25f)
+                }
+                // Gesture time is independent of Android's animator duration scale.
+                val released = withTimeoutOrNull(750) { tryAwaitRelease() }
+                fill.cancel()
+                if (released == null) {
+                    progress.snapTo(1f)
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    current()
+                } else if (motion) progress.animateTo(0f, Motion.press)
+                else progress.snapTo(0f)
             }
-            val released = withTimeoutOrNull(750) { tryAwaitRelease() }
-            fill.cancel()
-            if (released == null) current()
-            else scope.launch { progress.snapTo(0f) }
         })
     }, contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize()) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(progress.value).background(danger.copy(alpha = .22f)))
-        }
+        Spacer(Modifier.matchParentSize().drawBehind {
+            drawRect(danger.copy(alpha = .22f), size = Size(size.width * progress.value.coerceIn(0f, 1f), size.height))
+        })
         Text("Hold to $label", Modifier.padding(horizontal = 14.dp, vertical = 15.dp),
             color = danger, style = MaterialTheme.typography.labelLarge)
     }

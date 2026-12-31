@@ -15,7 +15,7 @@ data class HistoryFilter(
     val query: String = "",
     val type: Filter = Filter.ALL,
     val wallet: Wallet? = null,
-    val category: String? = null,
+    val categoryName: String? = null,
     val month: LocalDate? = null
 ) {
     fun apply(entries: List<Entry>, categories: Map<String, Category>): List<Entry> {
@@ -29,7 +29,7 @@ data class HistoryFilter(
                 Filter.MOVED -> transfer
             }
             matchesType && (wallet == null || transfer || wallet == e.accountId) &&
-                (category == null || category == e.categoryId) &&
+                (categoryName == null || (!transfer && categories[e.categoryId]?.name == categoryName)) &&
                 (month == null || month.withDayOfMonth(1) == e.day().withDayOfMonth(1)) &&
                 (term.isEmpty() || listOfNotNull(
                     e.note, e.payee, categories[e.categoryId]?.name, e.accountId.label,

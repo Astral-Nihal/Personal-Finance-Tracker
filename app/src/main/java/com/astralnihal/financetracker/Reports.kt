@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,8 +33,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val monthTitle = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
-private val incomeColor: Color @Composable get() = if (night) androidx.compose.ui.graphics.lerp(palette.main, Color.White, .42f) else androidx.compose.ui.graphics.lerp(palette.main, palette.dark, .38f)
-private val expenseColor: Color @Composable get() = if (night) androidx.compose.ui.graphics.lerp(palette.accent, Color.White, .16f) else androidx.compose.ui.graphics.lerp(palette.accent, palette.dark, .24f)
 private val secondaryText: Color @Composable get() = muted
 
 @Composable
@@ -52,15 +51,13 @@ internal fun Reports(store: ReportStore, day: LocalDate,
             if (value == null) value = store.load(period.year)
         }.value
     }
-    if (year == null) {
-        LoadingLedger()
-        return
-    }
+    LoadingHandoff(year == null, Skeleton.Reports, yearly = yearly)
+    if (year == null) return
     val report = if (yearly) year.annual else year.monthly[period.monthValue - 1]
     val spending = remember(report) { report.spending.filter { it.amount.signum() > 0 } }
     val selected = report.spending.find { it.category.id == detail }
-    val colors = listOf(expenseColor, incomeColor, lerp(palette.main, palette.accent, .45f),
-        palette.light, actionColor, palette.accent, palette.main, muted)
+    val colors = listOf(expenseText, actionColor, lerp(palette.main, palette.accent, .45f),
+        palette.light, lerp(expenseText, palette.main, .55f), palette.accent, palette.main, muted)
     if (selected != null) {
         BackHandler(LocalTabActive.current) { detail = null }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(pageInset),
@@ -73,7 +70,7 @@ internal fun Reports(store: ReportStore, day: LocalDate,
                 Heading(selected.category.name)
                 Text(title, color = secondaryText)
                 Spacer(Modifier.height(16.dp))
-                Text(money(selected.amount), style = MaterialTheme.typography.headlineMedium, color = ink)
+                Text(money(selected.amount), style = MaterialTheme.typography.headlineMedium, color = expenseText)
                 Text("${selected.share} of spending", color = secondaryText)
                 if (selected.entries.isEmpty()) Text("No expenses in this category.")
             }
@@ -112,7 +109,7 @@ internal fun Reports(store: ReportStore, day: LocalDate,
         item {
             if (!yearly) {
                 val days = year.days[period.monthValue - 1]
-                key(period) { DailyFlow(days, incomeColor, expenseColor) }
+                key(period) { DailyFlow(days, incomeText, expenseText) }
             } else Trend(report.trend, period.year, first, last) {
                 selection = it
                 yearly = false
@@ -135,7 +132,7 @@ internal fun Reports(store: ReportStore, day: LocalDate,
                         Text(line.category.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                         Text(line.share, color = secondaryText, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.width(12.dp))
-                        Text(money(line.amount), fontWeight = FontWeight.SemiBold, color = ink)
+                        Text(money(line.amount), fontWeight = FontWeight.SemiBold, color = expenseText)
                     }
                 }
             }
@@ -150,16 +147,17 @@ private fun TotalsCard(totals: Totals) {
     GlassPanel(hero = true) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Net cash flow", style = MaterialTheme.typography.labelLarge)
-            ChangingAmount(money(totals.net), MaterialTheme.typography.headlineMedium)
+            ChangingAmount(money(totals.net), MaterialTheme.typography.headlineMedium,
+                when (totals.net.signum()) { 1 -> incomeText; -1 -> expenseText; else -> ink })
             Hairline(Modifier.padding(vertical = 6.dp), color = ink.copy(alpha = .13f))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("Received", style = MaterialTheme.typography.labelLarge)
-                    ChangingAmount(money(totals.received), MaterialTheme.typography.titleMedium)
+                    ChangingAmount(money(totals.received), MaterialTheme.typography.titleMedium, incomeText)
                 }
                 Column(Modifier.weight(1f)) {
                     Text("Spent", style = MaterialTheme.typography.labelLarge)
-                    ChangingAmount(money(totals.spent), MaterialTheme.typography.titleMedium)
+                    ChangingAmount(money(totals.spent), MaterialTheme.typography.titleMedium, expenseText)
                 }
             }
         }
@@ -180,7 +178,7 @@ private fun SpendingRing(report: ReportData, colors: List<Color>, open: (String)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 108.dp)) {
             Text("Spent", color = muted, style = MaterialTheme.typography.labelMedium)
-            Text(money(report.totals.spent), style = MaterialTheme.typography.labelLarge)
+            Text(money(report.totals.spent), style = MaterialTheme.typography.labelLarge, color = expenseText)
         }
     }
 }
@@ -204,17 +202,17 @@ private fun Trend(months: List<Totals>, year: Int, first: YearMonth, last: YearM
                     Text("Cash flow · $title", style = MaterialTheme.typography.titleMedium)
                     if (max.signum() == 0) Text("No activity yet", color = muted)
                     else {
-                        ComparisonBar("Received", totals.received.toDouble() / max.toDouble(), incomeColor)
-                        ComparisonBar("Spent", totals.spent.toDouble() / max.toDouble(), expenseColor)
+                        ComparisonBar("Received", totals.received.toDouble() / max.toDouble(), incomeText)
+                        ComparisonBar("Spent", totals.spent.toDouble() / max.toDouble(), expenseText)
                     }
                 }
                 return@Column
             }
             Text("Monthly trend · $year", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(9.dp).background(incomeColor, CircleShape))
+                Box(Modifier.size(9.dp).background(incomeText, CircleShape))
                 Text("  Received     ", style = MaterialTheme.typography.labelMedium)
-                Box(Modifier.size(9.dp).background(expenseColor, CircleShape))
+                Box(Modifier.size(9.dp).background(expenseText, CircleShape))
                 Text("  Spent", style = MaterialTheme.typography.labelMedium)
             }
             if (max.signum() > 0) Text("Peak  ${money(max)}", style = MaterialTheme.typography.labelSmall, color = secondaryText)
@@ -222,8 +220,8 @@ private fun Trend(months: List<Totals>, year: Int, first: YearMonth, last: YearM
                 Column(Modifier.fillMaxWidth().height(108.dp), verticalArrangement = Arrangement.SpaceBetween) {
                     repeat(4) { Hairline(color = ink.copy(alpha = .18f)) }
                 }
-                val received = incomeColor
-                val spent = expenseColor
+                val received = incomeText
+                val spent = expenseText
                 val motion = LocalMotion.current
                 val series = remember(tracked, received, spent, motion) {
                     fun line(name: String, color: Color, values: List<Double>) =
@@ -271,12 +269,19 @@ internal fun ComparisonBar(label: String, fraction: Double, color: Color, amount
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
     val width by animateFloatAsState(if (visible) fraction.toFloat() else 0f,
-        if (LocalMotion.current) tween(310) else snap(), label = label)
+        if (LocalMotion.current) Motion.expand() else snap(), label = label)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(80.dp), style = MaterialTheme.typography.labelMedium)
         Box(Modifier.weight(1f).height(14.dp).background(ink.copy(alpha = .06f), CircleShape)) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(width).background(color, CircleShape))
+            Spacer(Modifier.fillMaxSize().drawBehind {
+                val w = size.width * width.coerceIn(0f, 1f)
+                val radius = minOf(w, size.height) / 2
+                val left = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - w else 0f
+                drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
+                    size = androidx.compose.ui.geometry.Size(w, size.height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
+            })
         }
-        if (amount != null) Text(amount, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge)
+        if (amount != null) Text(amount, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge, color = color)
     }
 }

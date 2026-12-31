@@ -58,6 +58,74 @@ class TrackerTest {
         Assert.assertTrue(runBlocking { ledger.history().first().isEmpty() })
     }
 
+    @Test fun swipesMoveOneTabAtATimeAndStopAtEdges() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(1000, 2000, today()) }
+        render(ledger)
+        waitFor("Total balance")
+        fun swipe(next: Boolean, expected: String) {
+            ui.onRoot().performTouchInput {
+                val left = center.copy(x = width * .15f)
+                val right = center.copy(x = width * .85f)
+                if (next) swipe(right, left, 300) else swipe(left, right, 300)
+            }
+            waitFor(expected)
+        }
+        swipe(false, "Total balance")
+        ui.onRoot().performTouchInput {
+            swipe(center, center.copy(x = center.x - width * .10f), 500)
+        }
+        ui.onNodeWithText("Total balance").assertExists()
+        swipe(true, "0 transactions")
+        swipe(true, "Monthly")
+        swipe(true, "Enable SMS import")
+        swipe(true, "Edit opening balances")
+        swipe(true, "Edit opening balances")
+        swipe(false, "Enable SMS import")
+        swipe(false, "Monthly")
+        swipe(false, "0 transactions")
+        swipe(false, "Total balance")
+    }
+
+    @Test fun historyCategoriesFollowTransactionType() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(1000, 2000, today()) }
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithText("History").performClick()
+        ui.onNodeWithText("Expenses").performClick()
+        ui.onNodeWithText("Category").performClick()
+        ui.onNodeWithText("Salary", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Other").assertExists()
+        ui.onNodeWithText("Food").performClick()
+        ui.onNodeWithText("Income").performClick()
+        ui.onNodeWithText("Category").performClick()
+        ui.onNodeWithText("Food", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Salary").performClick()
+        ui.onNodeWithText("Transfers").performClick()
+        ui.onNodeWithText("Category").assertDoesNotExist()
+        ui.onNodeWithText("Salary").assertDoesNotExist()
+        ui.onNodeWithText("All").performClick()
+        ui.onNodeWithText("Category").performClick()
+        ui.onAllNodesWithText("Other", substring = true).assertCountEquals(1)
+        ui.onNodeWithText("Other").performScrollTo().performClick()
+        ui.onNodeWithText("Expenses").performClick()
+        ui.onNodeWithText("Other").assertIsDisplayed()
+        ui.onNodeWithText("Income").performClick()
+        ui.onNodeWithText("Other").assertIsDisplayed()
+    }
+
+    @Test fun reviewWithoutSettingsReachesSetup() {
+        val ledger = db.ledger()
+        runBlocking { ledger.configure(1000, 2000, today()) }
+        render(ledger)
+        waitFor("Total balance")
+        ui.onNodeWithText("Review").performClick()
+        waitFor("Enable SMS import")
+        ui.onNodeWithText("Enable SMS import").assertIsNotEnabled()
+        ui.onNodeWithText("No payments waiting for review.").assertExists()
+    }
+
     @Test fun hiddenHistoryCannotInterceptBackOrExposeItsMenu() {
         val ledger = db.ledger()
         runBlocking { ledger.configure(1000, 2000, today()) }
@@ -89,17 +157,44 @@ class TrackerTest {
         }
     }
 
-    private fun sampleScreen(name: String) {
+    private fun sampleScreen(name: String, dialog: Boolean = false) {
         if (InstrumentationRegistry.getArguments().getString("samples") != "yes") return
         ui.waitForIdle()
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         // Allow the device render thread to present the frame after the test clock settles.
         android.os.SystemClock.sleep(180)
-        val image = ui.onRoot().captureToImage().asAndroidBitmap()
+        val target = if (dialog) ui.onNode(isDialog()) else ui.onRoot()
+        val image = target.captureToImage().asAndroidBitmap()
         val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         java.io.File(dir, "$name.png").outputStream().use {
             image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test fun skeletonsExposeOnlyLoadingAndFollowPageState() {
+        val page = mutableStateOf(Skeleton.Home)
+        val yearly = mutableStateOf(false)
+        val payments = mutableStateOf(true)
+        val mode = mutableStateOf(Mode.LIGHT)
+        ui.setContent {
+            GlassTheme(palettes.first { it.name == "Deep Cobalt" }, mode.value, {}, {}) {
+                PageSkeleton(page.value, yearly.value, payments.value)
+            }
+        }
+        fun checkPage(name: String) {
+            ui.onNode(hasProgressBarRangeInfo(androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate))
+                .assertIsDisplayed()
+            ui.onAllNodes(hasClickAction()).assertCountEquals(0)
+            sampleScreen(name)
+        }
+        Skeleton.entries.forEach { screen ->
+            ui.runOnIdle { page.value = screen }
+            checkPage("skeleton${screen.name}")
+        }
+        ui.runOnIdle { mode.value = Mode.DARK; page.value = Skeleton.Reports; yearly.value = true }
+        checkPage("skeletonYear")
+        ui.runOnIdle { page.value = Skeleton.Review; payments.value = false }
+        checkPage("skeletonEmpty")
     }
 
     @Test fun repeatedNavigation() {
@@ -302,7 +397,9 @@ class TrackerTest {
         ui.onNodeWithText("Test bill").assertDoesNotExist()
         ui.onNodeWithText("January").assertDoesNotExist()
         ui.onNodeWithText("Test lunch").performClick()
-        ui.onNodeWithText("Edit transaction").assertExists()
+        ui.onNodeWithText("Edit transaction").assertIsDisplayed()
+        ui.onAllNodes(isDialog()).assertCountEquals(1)
+        ui.onNodeWithContentDescription("Drag down to dismiss").assertDoesNotExist()
         ui.onNodeWithText("Cancel").performClick()
         waitFor("Test lunch")
     }
@@ -385,6 +482,35 @@ class TrackerTest {
         }
     }
 
+    @Test fun pillAndSwitchAcceptReversalsWhileAnimating() {
+        val index = mutableStateOf(0)
+        val checked = mutableStateOf(false)
+        ui.setContent {
+            GlassTheme(palettes.first(), Mode.LIGHT, {}, {}) {
+                androidx.compose.foundation.layout.Column {
+                    SliderTabs(listOf("First", "Middle", "Last"), index.value, { index.value = it })
+                    SquashSwitch(checked.value, { checked.value = it }, androidx.compose.ui.Modifier)
+                }
+            }
+        }
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithText("Last").performClick()
+            ui.onNode(isToggleable()).performClick()
+            ui.mainClock.advanceTimeBy(64)
+            ui.onNodeWithText("Middle").performClick()
+            ui.onNode(isToggleable()).performClick()
+            ui.mainClock.advanceTimeBy(48)
+            ui.onNodeWithText("First").performClick()
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.waitForIdle()
+        ui.onNodeWithText("First").assertIsSelected()
+        ui.onNodeWithText("Last").assertIsNotSelected()
+        ui.onNode(isToggleable()).assertIsOff()
+    }
+
     @Test fun briefTapCannotConfirmReset() {
         val calls = java.util.concurrent.atomic.AtomicInteger()
         ui.setContent { HoldToConfirm("reset") { calls.incrementAndGet() } }
@@ -416,6 +542,28 @@ class TrackerTest {
         Assert.assertTrue(runBlocking { ledger.history().first().isEmpty() })
     }
 
+    @Test fun homeTransactionOpensInBoundedDialog() {
+        val ledger = db.ledger()
+        runBlocking {
+            ledger.configure(10000, 5000, today())
+            ledger.record(Entry(accountId = Wallet.CASH, type = Kind.EXPENSE, amountPaise = 1250,
+                categoryId = "EXPENSE_Food", timestamp = today().startMillis(), payee = "Coffee House"))
+        }
+        render(ledger)
+        waitFor("Total balance")
+        val screen = ui.onRoot().fetchSemanticsNode().size
+        ui.onNodeWithText("Coffee House").performScrollTo().performClick()
+        waitFor("Edit transaction")
+        val form = ui.onNode(hasScrollAction() and hasAnyAncestor(isDialog()) and
+            hasAnyDescendant(hasText("Edit transaction"))).fetchSemanticsNode().size
+        Assert.assertTrue("Popup $form must fit inside $screen", form.width < screen.width && form.height < screen.height)
+        sampleScreen("transactionPopup", dialog = true)
+        ui.onNodeWithText("Delete transaction").performScrollTo().assertIsDisplayed()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitFor("Coffee House")
+        ui.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
     @Test fun manualExpenseLifecycle() {
         val ledger = db.ledger()
         runBlocking { ledger.configure(10000, 5000, today()) }
@@ -430,6 +578,7 @@ class TrackerTest {
         waitFor("₹37.66")
         ui.onNodeWithText("History").performClick()
         ui.onNodeWithText("Food").performClick()
+        ui.onAllNodes(isDialog()).assertCountEquals(1)
         ui.onNodeWithContentDescription("Amount").performTextReplacement("10")
         ui.onNodeWithText("Save changes").performScrollTo().performClick()
         waitFor("−₹10.00")
